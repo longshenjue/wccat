@@ -3,17 +3,19 @@ import {
   readTopicAnalysesForDate,
   saveAiAnalysisLogToDb,
   saveTopicAnalysisToDb,
-  writeGeneration
+  writeGeneration,
+  getDb
 } from "./db";
-import { fetchArticleContexts } from "./fulltext";
-import { analyzeTopicWithDeepSeek, buildFallbackTopicAnalysis } from "./topic-analysis";
+import type {ArticleContext} from './fulltext';
+import { analyzeTopicWithDeepSeek, buildFallbackTopicAnalysis, type TopicAnalysis } from "./topic-analysis";
 import type { DailySnapshot } from "./types";
-import {MaintenanceError} from "./maintenance";
+import {MaintenanceError,guardedWrite} from "./maintenance";
 import {precomputeCommentExamples} from './comments/runtime';
+import {prepareHourlyTopicReporting} from './hourly-reporting';
 
 const defaultLimit = 1;
 
-export async function precomputeTopicAnalyses(snapshot: DailySnapshot, top?: number) {
+export async function precomputeTopicAnalyses(snapshot: DailySnapshot, top?: number,options:{prepareReporting?:typeof prepareHourlyTopicReporting}={}) {
   const generation = writeGeneration();
   const configuredLimit = Number(process.env.WCCAT_ANALYZE_TOPICS ?? defaultLimit);
   const limit = Number.isFinite(top) && top ? top : configuredLimit;
@@ -31,6 +33,7 @@ export async function precomputeTopicAnalyses(snapshot: DailySnapshot, top?: num
   });
 
   const skipped = candidates.length - topics.length;
+  const commentLinks:Record<string,Array<{sourceId:string;url:string}>>={};
   console.log(
     `[WcCAT][AI] precompute top ${safeLimit}: ${topics.length} pending, ${skipped} skipped${
       canUpgradeLocalFallbacks ? ", local fallback upgrade enabled" : ""
@@ -40,12 +43,27 @@ export async function precomputeTopicAnalyses(snapshot: DailySnapshot, top?: num
   for (const topic of topics) {
     let attemptId:string|undefined;
     const existingAnalysis = existing[topic.id];
+    let articleContexts:ArticleContext[]=existingAnalysis?.sourceArticles??[];
+    const persist=(analysis:TopicAnalysis)=>guardedWrite(getDb(),()=>{
+      if(JSON.stringify(readTopicAnalysesForDate(snapshot.date)[topic.id])!==JSON.stringify(existingAnalysis)){
+        console.log(`[WcCAT][AI] #${topic.rank} a newer analysis was saved; keeping it`);return false;
+      }
+      saveTopicAnalysisToDb(snapshot.date,topic.id,{...analysis,sourceArticles:articleContexts,
+        commentExamples:analysis.commentExamples??existingAnalysis?.commentExamples,
+        readerComments:analysis.readerComments??existingAnalysis?.readerComments},generation,snapshot.evidenceRunIds,{topic,attemptId});
+      return true;
+    },generation);
     if (existingAnalysis?.model === "local-rules") {
       console.log(`[WcCAT][AI] upgrading #${topic.rank} ${topic.title} from local-rules`);
     }
 
     try {
-      const articleContexts = await fetchArticleContexts(topic.occurrences);
+      const reporting=await (options.prepareReporting??prepareHourlyTopicReporting)(topic,snapshot,{
+        commentsEnabled:process.env.WCCAT_COMMENTS_ENABLED!=='false'&&process.env.WCCAT_COMMENTS_ENABLED!=='0'&&Number(process.env.WCCAT_COMMENT_TOPICS??10)!==0,
+        log:(level,message)=>console[level](`[WcCAT][reporting] #${topic.rank} ${message}`)
+      });
+      articleContexts=[...new Map([...reporting.articleContexts,...articleContexts].map(row=>[row.url,row])).values()].slice(0,4);
+      commentLinks[topic.id]=reporting.commentLinks;
       const previous = readRecentTopicAnalysisBeforeDate(snapshot.date, topic.id);
       const previousAnalysis = previous?.analysis.model === "local-rules" ? undefined : previous?.analysis;
       if (previous && previousAnalysis) {
@@ -60,7 +78,7 @@ export async function precomputeTopicAnalyses(snapshot: DailySnapshot, top?: num
           console.warn(`[WcCAT][AI] #${topic.rank} ${trace.error}`);
         }
       });
-      saveTopicAnalysisToDb(snapshot.date, topic.id, analysis, generation,snapshot.evidenceRunIds,{topic,attemptId});
+      if(!persist(analysis))continue;
       if (analysis.model === "local-rules") {
         console.warn(`[WcCAT] AI analysis unavailable for #${topic.rank} ${topic.title}; saved local-rules fallback. Retry with npm run analyze -- top=${safeLimit}`);
       } else {
@@ -68,9 +86,9 @@ export async function precomputeTopicAnalyses(snapshot: DailySnapshot, top?: num
       }
     } catch (error) {
       if (error instanceof MaintenanceError) throw error;
-      saveTopicAnalysisToDb(snapshot.date, topic.id, buildFallbackTopicAnalysis(topic), generation,snapshot.evidenceRunIds,{topic,attemptId});
+      if(!persist(buildFallbackTopicAnalysis(topic)))continue;
       console.warn(`[WcCAT] analysis fallback for ${topic.title}`, error);
     }
   }
-  await precomputeCommentExamples(snapshot);
+  await precomputeCommentExamples(snapshot,commentLinks);
 }

@@ -1,0 +1,16 @@
+# Hourly report content recovery
+
+**Goal:** Hourly reports retain usable AI prose, acquire article bodies behind search-only hotlists, and never present heuristic numbers as completed analysis.
+
+**Contract:** `TopicAnalysis` gains optional `analysisState: ready|partial|unavailable`, `battleAvailable: boolean`, `sourceArticles: ArticleContext[]`, `readerComments: TopicReaderComment[]`, and `validationWarnings: string[]`. Legacy saved non-local analyses remain readable. Browser-safe `analysisHasBattle(analysis)` rejects local-rules, explicit unavailable battles, malformed scores or empty labels/rationales. Missing optional attitude/platform fields cannot erase valid summary/detail. Unknown stance/confidence must not become fabricated certainty.
+
+**Workstreams:**
+1. Root: shared analysis contract, bounded corrective retry with exact field errors, explicit unavailable fallback, regression tests and integration.
+2. Hourly reporting: bounded original-source research for the configured AI shortlist, persist article evidence, pass verified discovered threads into the existing budgeted comment collector, retain unclassified real observations, skip new retrieval for historical runs.
+3. Presentation: show source-backed prose and references, hide unavailable battle/platform numbers (including legacy local-rules), display honest analysis/comment states and neutral real comments. Check hourly and daily readers so fallback numbers do not propagate.
+
+**Validation:** Targeted contract, research, persistence, comment and presentation tests; TypeScript, lint, build and independent final review. No full-suite run or deployment monitoring per established user preference. Verify the latest real failure shape and a search-only workflow offline; do not rewrite production history or invoke live paid AI without a separate explicit operation.
+
+**Completed:** Story text is accepted independently of optional attitude fields; unambiguous Chinese neutral labels normalize safely, while unknown values are omitted with exact diagnostic paths. Failed analysis has no generated proportions or template prose. Hourly shortlist acquisition saves verified current-event article bodies independently of AI availability; empty original comment threads can discover bounded alternate entrances through the same collector. Raw observations survive classification failure. Both workbenches hide unavailable/legacy heuristic sections, retain articles and comments, and label AI interpretation accurately. Existing translated caches cannot resurrect local-rules scores.
+
+**Verified:** 61 targeted tests pass across analysis, hourly research/persistence/UI, comments, ShareEn, evidence retention, TianAPI provenance and daily reporting. TypeScript and production build pass. ESLint has no errors and the pre-existing image warning. Local Chrome desktop QA exercised partial, uncomputed and legacy states with isolated offline fixtures; body/reference/comment rendering and interaction passed with no console errors. Independent review findings (direct-link ordering, 403 alternate discussions, legacy translated scores) were fixed and re-reviewed with no remaining actionable findings. No production history was rewritten and no live paid generation was invoked during validation.

@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { getChinaDateTime } from "@/lib/date";
 import { InsightImage } from "@/components/insight-image";
-import {CommentQuotes} from './comment-quotes';
+import {AnalysisComments, AnalysisEvidence} from './analysis-evidence';
+import {analysisHasBattle} from '@/lib/analysis-state';
 import { normalizeExternalUrl } from "@/lib/links";
 import { inferSentiment, sentimentLabel } from "@/lib/sentiment";
-import { buildFallbackTopicAnalysis, type TopicAnalysis } from "@/lib/topic-analysis";
+import type { TopicAnalysis } from "@/lib/topic-analysis";
 import type { DailyDigest, Sentiment, TopicGroup, TopicOccurrence } from "@/lib/types";
 
 type TopicWorkbenchProps = {
@@ -89,13 +90,7 @@ export function TopicWorkbench({
     () => topics.find((topic) => topic.id === activeTopicId) ?? topics[0],
     [activeTopicId, topics]
   );
-  const fallbackAnalysis = useMemo(
-    () => (activeTopic ? buildFallbackTopicAnalysis(activeTopic) : null),
-    [activeTopic]
-  );
   const storedAnalysis = activeTopic ? storedAnalyses[activeTopic.id] : undefined;
-  const analysis = storedAnalysis ?? fallbackAnalysis;
-  const analysisLoading = Boolean(activeTopic && !storedAnalysis);
 
   useScrollActivity(activeTopicId);
 
@@ -125,14 +120,15 @@ export function TopicWorkbench({
               key={topic.id}
               onSelect={() => setActiveTopicId(topic.id)}
               topic={topic}
+              analysis={storedAnalyses[topic.id]}
             />
           ))}
         </section>
       </section>
 
       <aside className="right-panel">
-        {activeTopic && analysis ? (
-          <TopicInsight analysis={analysis} isLoading={analysisLoading} topic={activeTopic} />
+        {activeTopic ? (
+          <TopicInsight analysis={storedAnalysis} topic={activeTopic} />
         ) : (
           <EmptyInsight />
         )}
@@ -223,11 +219,12 @@ function HeaderPanel({
           {topics.length ? "其他高热话题：" : ""}
           <span>{topics.length ? topTopicLine : digest.overview}</span>
         </p>
-        <div className="signal-strip" aria-label="本小时情绪分布">
+        <div className="signal-strip" aria-label="本小时标题分类分布">
           {headerSignals.map((item) => (
             <SignalPill item={item} key={item.label} />
           ))}
         </div>
+        <small>标题分类 · 前 {Math.min(topics.length, 50)} 条，非评论情绪统计</small>
       </div>
       <div className="header-facts">
         <div className="date-card">
@@ -279,11 +276,13 @@ function StatTile({ label, value }: { label: string; value: number }) {
 function TopicCard({
   isActive,
   onSelect,
-  topic
+  topic,
+  analysis
 }: {
   isActive: boolean;
   onSelect: () => void;
   topic: TopicGroup;
+  analysis?: TopicAnalysis;
 }) {
   const lead = topic.occurrences[0];
 
@@ -295,7 +294,7 @@ function TopicCard({
           <h4>{topic.title}</h4>
           <span className={`signal ${topic.signal}`}>{signalLabel(topic.signal)}</span>
         </div>
-        <p>{topic.summary.oneLine}</p>
+        <p>{hasAnalysisProse(analysis) ? analysis.summary : topic.occurrences.find(item => item.description?.trim())?.description ?? "尚未取得正文，点击查看来源。"}</p>
         <div className="link-row" onClick={(event) => event.stopPropagation()}>
           {topic.occurrences.slice(0, 5).map((item) => (
             <a
@@ -318,14 +317,15 @@ function TopicCard({
 
 function TopicInsight({
   analysis,
-  isLoading,
   topic
 }: {
-  analysis: TopicAnalysis;
-  isLoading: boolean;
+  analysis?: TopicAnalysis;
   topic: TopicGroup;
 }) {
   const heroImage = topic.occurrences.find((item) => item.cover);
+  const hasProse = hasAnalysisProse(analysis);
+  const battle = analysisHasBattle(analysis) ? analysis!.battle : undefined;
+  const hasPlatforms = hasProse && analysis.platformAnalyses.length > 0;
 
   return (
     <section className="detail-card insight-card battle-card">
@@ -333,9 +333,9 @@ function TopicInsight({
       <div className="insight-head">
         <div>
           <p className="eyebrow">Tactical Analysis</p>
-          <small>{analysis.model === "local-rules" ? "Local rules" : `DeepSeek · ${analysis.model}`}</small>
+          <small>{hasProse ? `AI · ${analysis.model}${analysis.analysisState === "partial" ? " · 部分分析" : ""}` : analysis ? "深入分析暂不可用" : "尚未生成深入分析"}</small>
         </div>
-        <span className={isLoading ? "sync-badge loading" : "sync-badge"}>{isLoading ? "SYNC" : topic.heatScore}</span>
+        <span className="sync-badge">{topic.heatScore}</span>
       </div>
       <h3>{topic.title}</h3>
 
@@ -343,43 +343,50 @@ function TopicInsight({
         <InsightImage label="LIVE SIGNAL" src={proxiedImageSrc(heroImage.cover as string, heroImage.sourceId)} />
       ) : null}
 
-      <section className="insight-block summary-core">
+      {hasProse ? <section className="insight-block summary-core">
         <span className="card-label">Summary</span>
         <p>{analysis.summary}</p>
-      </section>
+      </section> : <section className="insight-block summary-core"><span className="card-label">分析状态</span><p>{analysis ? "深入分析暂不可用。以下展示已取得的来源材料。" : "尚未生成深入分析。以下展示已取得的来源材料。"}</p></section>}
 
-      <section className="versus-panel">
+      {battle ? <section className="versus-panel">
         <div className="versus-labels">
-          <strong>{analysis.battle.redLabel}</strong>
+          <strong>{battle.redLabel}</strong>
           <em>VS</em>
-          <strong>{analysis.battle.blueLabel}</strong>
+          <strong>{battle.blueLabel}</strong>
         </div>
-        <div className="energy-duel" aria-label="观点能量对抗">
-          <div className="energy red-energy" style={{ width: `${analysis.battle.redScore}%` }} />
-          <div className="energy blue-energy" style={{ width: `${analysis.battle.blueScore}%` }} />
-          <span className="energy-score red-score">{analysis.battle.redScore}</span>
-          <span className="energy-score blue-score">{analysis.battle.blueScore}</span>
+        <div className="energy-duel" aria-label="AI 观点解读，非民意统计">
+          <div className="energy red-energy" style={{ width: `${battle.redScore}%` }} />
+          <div className="energy blue-energy" style={{ width: `${battle.blueScore}%` }} />
+          <span className="energy-score red-score">{battle.redScore}</span>
+          <span className="energy-score blue-score">{battle.blueScore}</span>
         </div>
+        <p className="comment-sampling-note">AI 观点解读，非民意统计。</p>
         <div className="duel-rationale">
-          <p>{analysis.battle.redRationale}</p>
-          <p>{analysis.battle.blueRationale}</p>
+          <p>{battle.redRationale}</p>
+          <p>{battle.blueRationale}</p>
         </div>
-      </section>
+      </section> : null}
 
-      <CommentQuotes examples={analysis.commentExamples} battle={analysis.battle}/>
-
-      <section className="insight-block">
+      {hasProse ? <section className="insight-block">
         <span className="card-label">Analysis</span>
         <p>{analysis.detailedContent}</p>
-        <p>{analysis.outsiderContext}</p>
-      </section>
+        {analysis.outsiderContext ? <p>{analysis.outsiderContext}</p> : null}
+      </section> : null}
+
+      <AnalysisEvidence analysis={analysis}/>
+
+      <AnalysisComments analysis={analysis}/>
 
       <section className="insight-block">
-        <span className="card-label">Platform Matrix</span>
-        <PlatformAttitudes analysis={analysis} occurrences={topic.occurrences} />
+        <span className="card-label">{hasPlatforms ? "Platform Matrix" : "来源链接"}</span>
+        {hasPlatforms ? <PlatformAttitudes analysis={analysis} occurrences={topic.occurrences} /> : <div className="daily-source-links">{topic.occurrences.slice(0,8).map((item,index)=><a href={externalHref(item)} key={`${item.sourceId}-${index}`} rel="noreferrer" target="_blank"><b>{item.sourceName}</b><small>{item.description || item.title}</small></a>)}</div>}
       </section>
     </section>
   );
+}
+
+function hasAnalysisProse(analysis: TopicAnalysis | undefined): analysis is TopicAnalysis {
+  return Boolean(analysis && analysis.model !== "local-rules" && analysis.analysisState !== "unavailable" && analysis.summary.trim() && analysis.detailedContent.trim());
 }
 
 function PlatformAttitudes({
@@ -418,7 +425,7 @@ function PlatformAttitudes({
               <small>{item.attitude}</small>
               <i>{item.evidence}</i>
             </span>
-            <em>{stanceLabel(item.stance)} · {item.confidence}</em>
+            <em>{stanceLabel(item.stance)} · AI 置信度 {item.confidence}</em>
           </a>
         );
       })}

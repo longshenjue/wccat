@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {TopicWorkbench} from '../src/components/topic-workbench';
+import {DailyWorkbench} from '../src/components/daily-workbench';
+import {snapshot, report} from './helpers/data-fixtures';
+import type {TopicAnalysis} from '../src/lib/topic-analysis';
+
+function hourly(analysis?:TopicAnalysis) {
+ const data=snapshot('2026-11-30-16');
+ return renderToStaticMarkup(createElement(TopicWorkbench,{
+  digest:data.digest,generatedAt:data.generatedAt,rawItemCount:1,selectedDate:data.date,
+  storedAnalyses:analysis?{[data.topics[0].id]:analysis}:{},topics:data.topics
+ }));
+}
+function insight(markup:string) {return markup.split('<aside class="right-panel">')[1];}
+const legacy=()=>({...report('2026-11-30').topics[0].aiAnalysis!,model:'local-rules',
+ summary:'这是规则模板摘要',detailedContent:'这是规则模板正文',outsiderContext:'这是规则模板背景',
+ battle:{redLabel:'质疑',blueLabel:'围观',redScore:35,blueScore:65,redRationale:'规则红方',blueRationale:'规则蓝方'},
+ platformAnalyses:[{sourceId:'weibo',sourceName:'微博',attitude:'这是规则模板观点',evidence:'规则证据',stance:'neutral' as const,confidence:52}]
+});
+
+test('hourly missing analysis is explicit and does not pretend an ongoing job or completed analysis',()=>{
+ assert.match(hourly(),/标题分类 · 前 1 条，非评论情绪统计/);
+ const html=insight(hourly());
+ assert.match(html,/尚未生成深入分析/);
+ assert.doesNotMatch(html,/SYNC|energy-duel|Platform Matrix/);
+ assert.match(html,/来源链接/);
+ assert.match(html,/尚未取得可展示的真实评论/);
+});
+
+test('legacy local rules cannot display invented prose or energy and confidence numbers',()=>{
+ const analysis=legacy();
+ for(const html of [insight(hourly(analysis)),insight(renderToStaticMarkup(createElement(DailyWorkbench,{report:{...report('2026-11-30'),topics:[{...report('2026-11-30').topics[0],aiAnalysis:analysis}]}})))]){
+  assert.doesNotMatch(html,/规则模板|规则红方|规则蓝方|energy-duel|中性 · 52|中立 · 52/);
+  assert.match(html,/深入分析暂不可用/);
+ }
+});
+
+test('partial prose, source article and neutral real comment survive missing attitude analysis',()=>{
+ const analysis:TopicAnalysis={...report('2026-11-30').topics[0].aiAnalysis!,analysisState:'partial',battleAvailable:false,
+  summary:'救援队已转移十二名居民。',detailedContent:'当地通报称，救援队上午完成转移，现场仍在排查。',platformAnalyses:[],
+  sourceArticles:[{sourceId:'thepaper',sourceName:'澎湃新闻',title:'转移工作最新通报',url:'https://www.thepaper.cn/newsDetail_forward_12345678',text:'经核实的报道正文保留了具体的时间和人数。'}],
+  readerComments:[{id:'zhihu:123',sourceId:'zhihu',sourceName:'知乎',text:'希望继续公布后续安置情况。',url:'https://www.zhihu.com/question/123',articleUrl:'https://www.zhihu.com/question/123',rank:1,observedAt:'2026-11-30T08:00:00Z',side:'red'}]
+ };
+ const html=hourly(analysis);
+ assert.match(html,/当地通报称，救援队上午完成转移/);
+ assert.match(html,/经核实的报道正文/);
+ assert.match(html,/href="https:\/\/www.thepaper.cn\/newsDetail_forward_12345678"/);
+ assert.match(html,/希望继续公布后续安置情况/);
+ assert.match(html,/comment-quote-neutral/);
+ assert.ok(html.indexOf('当地通报称，救援队上午完成转移')<html.indexOf('comment-quotes'), 'reporting prose precedes comments');
+ assert.ok(html.indexOf('报道原文摘录')<html.indexOf('comment-quotes'), 'source evidence precedes comments');
+ assert.doesNotMatch(html,/energy-duel|尚未取得可展示的真实评论/);
+ assert.ok(html.indexOf('救援队已转移十二名居民。')<html.indexOf('<aside'), 'list uses the actual saved summary');
+});
+
+test('daily metrics remain independent from unavailable debate analysis',()=>{
+ const data=report('2026-11-30');delete data.topics[0].aiAnalysis;
+ const html=insight(renderToStaticMarkup(createElement(DailyWorkbench,{report:data})));
+ assert.doesNotMatch(html,/energy-duel|峰值爆发力|采样覆盖率/);
+ assert.match(html,/Daily Metrics/);assert.match(html,/峰值热度/);
+});
+
+test('legacy successful AI analyses keep their actual prose and validated battle and platform readings',()=>{
+ const analysis=report('2026-11-30').topics[0].aiAnalysis!;
+ const html=insight(hourly(analysis));
+ assert.match(html,/完整分析/);assert.match(html,/energy-duel/);assert.match(html,/中立 · AI 置信度 80/);
+ assert.match(html,/AI 观点解读，非民意统计/);
+ assert.doesNotMatch(html,/深入分析暂不可用|尚未生成深入分析/);
+});

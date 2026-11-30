@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { getChinaDateTime } from "@/lib/date";
 import { InsightImage } from "@/components/insight-image";
-import {CommentQuotes} from './comment-quotes';
+import {AnalysisComments, AnalysisEvidence} from './analysis-evidence';
+import {analysisHasBattle} from '@/lib/analysis-state';
 import {RelatedDevelopments} from './related-developments';
 import type { DailyReportTopic, WccatDailyReport } from "@/lib/daily-report";
 import { sentimentLabel } from "@/lib/sentiment";
@@ -171,25 +172,18 @@ function DailyTopicCard({
 
 function DailyTopicInsight({ topic }: { topic: DailyReportTopic }) {
   const analysis = topic.aiAnalysis;
-  const redScore =
-    analysis?.battle.redScore ??
-    Math.min(100, Math.max(18, Math.round((topic.peakHeatScore / Math.max(topic.dailyScore, 1)) * 100)));
-  const blueScore = analysis?.battle.blueScore ?? Math.min(100, Math.max(18, Math.round((topic.sampleCoverage ?? topic.activeHours / 24) * 100)));
-  const redLabel = analysis?.battle.redLabel ?? "峰值爆发力";
-  const blueLabel = analysis?.battle.blueLabel ?? "采样覆盖率";
-  const redRationale =
-    analysis?.battle.redRationale ?? `红色侧代表这个话题在某个小时冲到高位的爆发强度，峰值排名 #${topic.peakRank}。`;
-  const blueRationale =
-    analysis?.battle.blueRationale ?? `蓝色侧代表这个话题在统计窗口内的采样覆盖，共在 ${topic.sampleCount ?? topic.activeHours} 次采样中出现；采样次数不等于持续小时数。`;
+  const hasProse = Boolean(analysis && analysis.model !== "local-rules" && analysis.analysisState !== "unavailable" && analysis.summary.trim() && analysis.detailedContent.trim());
+  const battle = analysisHasBattle(analysis) ? analysis!.battle : undefined;
+  const hasPlatforms = hasProse && Boolean(analysis?.platformAnalyses.length);
 
   return (
     <section className="detail-card insight-card battle-card daily-insight-card">
       <div className="insight-frame" />
       <div className="insight-head">
         <div>
-          <p className="eyebrow">{analysis ? "Tactical Analysis" : "Daily Signal"}</p>
+          <p className="eyebrow">{hasProse ? "Tactical Analysis" : "Daily Signal"}</p>
           <small>
-            {analysis ? `Daily · ${analysis.model}` : `24H Rank #${topic.rank} · ${sentimentLabel(topic.sentiment)}`}
+            {hasProse ? `Daily · ${analysis!.model}` : analysis ? "深入分析暂不可用" : "尚未生成深入分析"}
           </small>
         </div>
         <span className="sync-badge">{topic.dailyScore}</span>
@@ -202,34 +196,37 @@ function DailyTopicInsight({ topic }: { topic: DailyReportTopic }) {
 
       <section className="insight-block summary-core">
         <span className="card-label">Summary</span>
-        <p>{analysis?.summary ?? topic.oneLine}</p>
+        <p>{hasProse ? analysis!.summary : topic.oneLine}</p>
       </section>
 
-      <section className="versus-panel">
+      {battle ? <section className="versus-panel">
         <div className="versus-labels">
-          <strong>{redLabel}</strong>
+          <strong>{battle.redLabel}</strong>
           <em>VS</em>
-          <strong>{blueLabel}</strong>
+          <strong>{battle.blueLabel}</strong>
         </div>
-        <div className="energy-duel" aria-label="日报信号能量">
-          <div className="energy red-energy" style={{ width: `${redScore}%` }} />
-          <div className="energy blue-energy" style={{ width: `${blueScore}%` }} />
-          <span className="energy-score red-score">{redScore}</span>
-          <span className="energy-score blue-score">{blueScore}</span>
+        <div className="energy-duel" aria-label="AI 观点解读，非民意统计">
+          <div className="energy red-energy" style={{ width: `${battle.redScore}%` }} />
+          <div className="energy blue-energy" style={{ width: `${battle.blueScore}%` }} />
+          <span className="energy-score red-score">{battle.redScore}</span>
+          <span className="energy-score blue-score">{battle.blueScore}</span>
         </div>
+        <p className="comment-sampling-note">AI 观点解读，非民意统计。</p>
         <div className="duel-rationale">
-          <p>{redRationale}</p>
-          <p>{blueRationale}</p>
+          <p>{battle.redRationale}</p>
+          <p>{battle.blueRationale}</p>
         </div>
-      </section>
+      </section> : null}
 
-      <CommentQuotes examples={analysis?.commentExamples} battle={analysis?.battle} observations={topic.readerComments}/>
-
-      <section className="insight-block">
+      {hasProse ? <section className="insight-block">
         <span className="card-label">Analysis</span>
-        <p>{analysis?.detailedContent ?? topic.whyItMatters}</p>
-        {analysis?.outsiderContext ? <p>{analysis.outsiderContext}</p> : null}
-      </section>
+        <p>{analysis!.detailedContent}</p>
+        {analysis!.outsiderContext ? <p>{analysis!.outsiderContext}</p> : null}
+      </section> : <section className="insight-block"><span className="card-label">分析状态</span><p>{analysis ? "深入分析暂不可用。以下展示已取得的来源材料。" : "尚未生成深入分析。以下展示已取得的来源材料。"}</p></section>}
+
+      <AnalysisEvidence analysis={analysis}/>
+
+      <AnalysisComments analysis={analysis} observations={topic.readerComments}/>
 
       <section className="insight-block">
         <span className="card-label">Daily Metrics</span>
@@ -250,8 +247,8 @@ function DailyTopicInsight({ topic }: { topic: DailyReportTopic }) {
       </section>
 
       <section className="insight-block">
-        <span className="card-label">{analysis ? "Platform Matrix" : "Source Links"}</span>
-        {analysis ? <DailyPlatformMatrix topic={topic} /> : <DailySourceLinks topic={topic} />}
+        <span className="card-label">{hasPlatforms ? "Platform Matrix" : "Source Links"}</span>
+        {hasPlatforms ? <DailyPlatformMatrix topic={topic} /> : <DailySourceLinks topic={topic} />}
       </section>
     </section>
   );
@@ -278,7 +275,7 @@ function DailyPlatformMatrix({ topic }: { topic: DailyReportTopic }) {
               <small>{analysis?.attitude ?? link.title}</small>
               {analysis?.evidence ? <i>{analysis.evidence}</i> : null}
             </span>
-            <em>{analysis ? `${stanceLabel(analysis.stance)} · ${analysis.confidence}` : "链接"}</em>
+            <em>{analysis ? `${stanceLabel(analysis.stance)} · AI 置信度 ${analysis.confidence}` : "链接"}</em>
           </a>
         );
       })}

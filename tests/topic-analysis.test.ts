@@ -1,6 +1,6 @@
 import test, {type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
-import {analyzeTopicWithDeepSeek, type TopicAnalysisTrace} from '../src/lib/topic-analysis';
+import {analyzeTopicWithDeepSeek, buildFallbackTopicAnalysis, type TopicAnalysisTrace} from '../src/lib/topic-analysis';
 import {buildDemoItems} from '../src/lib/demo-data';
 import {buildTopicRanking} from '../src/lib/ranking';
 import {SOURCES} from '../src/lib/sources';
@@ -69,11 +69,66 @@ for (const [name, partial] of [
  ['missing platform analysis', {...analysis,platformAnalyses:[]}],
  ['missing battle rationale', {...analysis,battle:{...analysis.battle,redRationale:''}}]
 ] as const) {
- test(`incomplete AI response retries: ${name}`,async t=>{
-  const calls=setup(t,[JSON.stringify(partial),valid]);
+ test(`usable story survives optional field errors: ${name}`,async t=>{
+  const calls=setup(t,[JSON.stringify(partial)]);
   const result=await analyzeTopicWithDeepSeek(topic);
   assert.equal(result.summary,analysis.summary);
-  assert.equal(calls(),2);
-  assert.equal(result.platformAnalyses.length,analysis.platformAnalyses.length);
+  assert.equal(result.detailedContent,analysis.detailedContent);
+  assert.equal(calls(),1);
+  assert.equal(result.analysisState,'partial');
+  assert.ok(result.validationWarnings?.length);
  });
 }
+test('production Chinese neutral stances preserve the entire story without a second request',async t=>{
+ const calls=setup(t,[JSON.stringify({...analysis,platformAnalyses:analysis.platformAnalyses.map(row=>({...row,stance:'中立'}))})]);
+ const result=await analyzeTopicWithDeepSeek(topic);
+ assert.equal(calls(),1);
+ assert.equal(result.detailedContent,analysis.detailedContent);
+ assert.ok(result.platformAnalyses.every(row=>row.stance==='neutral'));
+ assert.equal(result.analysisState,'ready');
+});
+test('free-text stances and qualitative confidence cannot discard prose or invent platform certainty',async t=>{
+ const calls=setup(t,[JSON.stringify({...analysis,platformAnalyses:analysis.platformAnalyses.map(row=>({...row,stance:'中性偏审视',confidence:'low'}))})]);
+ const traces:TopicAnalysisTrace[]=[];
+ const result=await analyzeTopicWithDeepSeek(topic,[],undefined,trace=>traces.push(trace));
+ assert.equal(calls(),1);
+ assert.equal(result.detailedContent,analysis.detailedContent);
+ assert.equal(result.analysisState,'partial');
+ assert.deepEqual(result.platformAnalyses,[]);
+ assert.match(result.validationWarnings?.join(' ')??'',/platformAnalyses\[0\]/);
+ assert.equal(traces.at(-1)?.status,'partial-analysis');
+});
+test('core-field correction names the actual rejected field',async t=>{
+ setup(t,[JSON.stringify({...analysis,detailedContent:''}),valid]);
+ const traces:TopicAnalysisTrace[]=[];
+ await analyzeTopicWithDeepSeek(topic,[],undefined,trace=>traces.push(trace));
+ assert.match(traces[0].error??'',/detailedContent/);
+ assert.match(JSON.stringify(traces[1].request),/detailedContent/);
+});
+test('fallback has no made-up prose, platform confidence or attitude proportions',()=>{
+ const result=buildFallbackTopicAnalysis(topic);
+ assert.equal(result.analysisState,'unavailable');
+ assert.equal(result.battleAvailable,false);
+ assert.equal(result.battle.redScore,0);
+ assert.equal(result.battle.blueScore,0);
+ assert.equal(result.detailedContent,'');
+ assert.deepEqual(result.platformAnalyses,[]);
+});
+test('unavailable AI still retains acquired article bodies and never revives an old heuristic battle',async t=>{
+ const key=process.env.DEEPSEEK_API_KEY;
+ delete process.env.DEEPSEEK_API_KEY;
+ t.after(()=>{if(key!==undefined)process.env.DEEPSEEK_API_KEY=key;});
+ const articles=[{sourceId:'reporting',sourceName:'原始报道',title:topic.title,url:'https://example.test/news/1',text:'这是已经取得的报道正文，不依赖 AI 服务。'}];
+ const previous={...buildFallbackTopicAnalysis(topic),battle:{...analysis.battle,redScore:35,blueScore:65}};
+ const result=await analyzeTopicWithDeepSeek(topic,articles,previous);
+ assert.deepEqual(result.sourceArticles,articles);
+ assert.equal(result.battleAvailable,false);
+ assert.equal(result.battle.redScore,0);
+});
+test('real zero endpoints and confidence survive without invented minimums',async t=>{
+ setup(t,[JSON.stringify({...analysis,battle:{...analysis.battle,redScore:0,blueScore:100},platformAnalyses:analysis.platformAnalyses.map(row=>({...row,confidence:0}))})]);
+ const result=await analyzeTopicWithDeepSeek(topic);
+ assert.equal(result.battle.redScore,0);
+ assert.equal(result.battle.blueScore,100);
+ assert.equal(result.platformAnalyses[0].confidence,0);
+});

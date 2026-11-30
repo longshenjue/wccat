@@ -1,3 +1,4 @@
+import {analysisHasBattle} from './analysis-state';
 import type {WccatDailyReport} from './daily-report';
 import type {ShareEnBattle,ShareEnCopy} from './shareen-types';
 
@@ -11,8 +12,7 @@ function pair(value:unknown):{redScore:number;blueScore:number}|undefined {
 
 /** Chinese source attitudes still need translation even when the model returns null. */
 export function hasSourceShareEnBattle(report:WccatDailyReport,topicId:string):boolean {
- const value=report.topics.find(t=>t.id===topicId)?.aiAnalysis?.battle;
- return !!pair(value)&&!!value&&[value.redLabel,value.blueLabel,value.redRationale,value.blueRationale].every(v=>typeof v==='string'&&!!v.trim());
+ return analysisHasBattle(report.topics.find(t=>t.id===topicId)?.aiAnalysis);
 }
 
 /** Source scores win over editorial output; estimates never masquerade as existing analysis. */
@@ -20,7 +20,7 @@ export function normaliseShareEnBattle(value:unknown,report:WccatDailyReport,top
  const topic=report.topics.find(t=>t.id===topicId);if(!topic)return undefined;
  const b=object(value);
  if(![b.redLabel,b.blueLabel,b.redRationale,b.blueRationale].every(english))return undefined;
- const existing=pair(topic.aiAnalysis?.battle),scores=existing??pair(b);
+ const existing=analysisHasBattle(topic.aiAnalysis)?pair(topic.aiAnalysis?.battle):undefined,scores=existing??pair(b);
  if(!scores)return undefined;
  return {redLabel:(b.redLabel as string).trim(),blueLabel:(b.blueLabel as string).trim(),redRationale:(b.redRationale as string).trim(),blueRationale:(b.blueRationale as string).trim(),...scores,basis:existing?'analysis':'estimate'};
 }
@@ -29,8 +29,8 @@ export function normaliseShareEnBattle(value:unknown,report:WccatDailyReport,top
 export function resolveShareEnBattle(report:WccatDailyReport,topicId:string,value?:unknown):ShareEnBattle|undefined {
  const saved=normaliseShareEnBattle(value,report,topicId);if(saved)return saved;
  const topic=report.topics.find(t=>t.id===topicId);if(!topic)return undefined;
- const ownEnglish=normaliseShareEnBattle(topic.aiAnalysis?.battle,report,topicId);if(ownEnglish)return ownEnglish;
- return topicId===report.topics[0]?.id&&report.shareEnglish?.topics[0]?.id===topicId?normaliseShareEnBattle(report.shareEnglish?.analysis?.battle,report,topicId):undefined;
+ const ownEnglish=analysisHasBattle(topic.aiAnalysis)?normaliseShareEnBattle(topic.aiAnalysis?.battle,report,topicId):undefined;if(ownEnglish)return ownEnglish;
+ return analysisHasBattle(topic.aiAnalysis)&&topicId===report.topics[0]?.id&&report.shareEnglish?.topics[0]?.id===topicId?normaliseShareEnBattle(report.shareEnglish?.analysis?.battle,report,topicId):undefined;
 }
 /** Old caches may reuse the matching TOP1 English analysis, never a different topic's stance. */
 export function getShareEnBattle(report:WccatDailyReport,copy:ShareEnCopy,index:number):ShareEnBattle|undefined {

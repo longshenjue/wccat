@@ -1,9 +1,11 @@
 import {newsroomPrompt} from './newsroom/prompts';
 import {cleanGeneratedNewsValue} from './newsroom/prose';
-import type { Sentiment, TopicGroup, TopicOccurrence } from "./types";
-import { inferSentiment, sentimentLabel } from "./sentiment";
+import type { TopicGroup } from "./types";
+import { sentimentLabel } from "./sentiment";
 import type { ArticleContext } from "./fulltext";
 import type {CommentExamples} from './comments/types';
+import type {TopicReaderComment} from './topic-sharing/types';
+import {analysisHasBattle} from './analysis-state';
 
 export type BattleStance = {
   redLabel: string;
@@ -24,6 +26,11 @@ export type PlatformAnalysis = {
 };
 
 export type TopicAnalysis = {
+  analysisState?: 'ready' | 'partial' | 'unavailable';
+  battleAvailable?: boolean;
+  sourceArticles?: ArticleContext[];
+  readerComments?: TopicReaderComment[];
+  validationWarnings?: string[];
   commentExamples?: CommentExamples;
   summary: string;
   detailedContent: string;
@@ -46,44 +53,20 @@ export type TopicAnalysisTrace = {
   response: unknown;
 };
 
-const platformLens: Record<string, string> = {
-  weibo: "微博更像公共情绪广场，重点观察情绪强度、争议扩散和娱乐化表达。",
-  baidu: "百度更像搜索意图窗口，重点观察大众是否在主动求证、追问原因或查找背景。",
-  zhihu: "知乎更像解释与辩论社区，重点观察原因分析、责任归因和价值判断。",
-  bilibili: "B 站更像视频文化场，重点观察二创、UP 主叙事、弹幕和年轻用户的参与方式。",
-  thepaper: "澎湃更像媒体叙事入口，重点观察事实梳理、公共议题和事件背景。",
-  toutiao: "今日头条更像大众资讯流，重点观察新闻分发、地域性关注和即时性。"
-};
+const emptyBattle = (): BattleStance => ({
+  redLabel: '', blueLabel: '', redScore: 0, blueScore: 0, redRationale: '', blueRationale: ''
+});
 
 export function buildFallbackTopicAnalysis(topic: TopicGroup): TopicAnalysis {
-  const sentiments = topic.occurrences.map((item) => inferSentiment(`${item.title} ${item.description ?? ""}`));
-  const redScore = clamp(
-    35 +
-      scoreSentiments(sentiments, ["anger", "dislike", "anxiety", "debate"]) +
-      (topic.officialPublicResonance ? 8 : 0)
-  );
-  const blueScore = clamp(100 - redScore + scoreSentiments(sentiments, ["curiosity", "like", "love"], 0.6));
-  const normalizedRed = normalizePair(redScore, blueScore).red;
-  const normalizedBlue = normalizePair(redScore, blueScore).blue;
-  const platformAnalyses = uniqueOccurrencesBySource(topic.occurrences)
-    .slice(0, 8)
-    .map((item) => buildPlatformAnalysis(item, normalizedRed, normalizedBlue));
-
   return {
-    summary: topic.summary.oneLine,
-    detailedContent: `${topic.summary.whyItMatters} ${topic.summary.context}`,
-    outsiderContext:
-      "对不了解中文互联网的读者来说，这个话题需要结合平台来源理解：搜索热度代表求证需求，社交热度代表情绪扩散，媒体热度代表公共叙事进入。",
-    battle: {
-      redLabel: inferRedLabel(topic),
-      blueLabel: inferBlueLabel(topic),
-      redScore: normalizedRed,
-      blueScore: normalizedBlue,
-      redRationale: "红色侧代表更强的质疑、担忧、争议或负面情绪，来自标题词、平台性质和跨平台扩散强度。",
-      blueRationale: "蓝色侧代表更强的解释、围观、支持或求证需求，来自搜索行为、媒体梳理和非对抗性讨论。"
-    },
-    platformAnalyses,
-    model: "local-rules"
+    summary: topic.title,
+    detailedContent: '',
+    outsiderContext: '',
+    battle: emptyBattle(),
+    battleAvailable: false,
+    platformAnalyses: [],
+    analysisState: 'unavailable',
+    model: 'local-rules'
   };
 }
 
@@ -96,9 +79,7 @@ export async function analyzeTopicWithDeepSeek(
   const startedAt = Date.now();
   const apiKey = process.env.DEEPSEEK_API_KEY;
   const fallback = buildFallbackTopicAnalysis(topic);
-  const stableFallback = previousAnalysis
-    ? stabilizeAnalysis(fallback, previousAnalysis, fallback.model, "AI 不可用时沿用历史分析锚点。")
-    : fallback;
+  const stableFallback = {...fallback, sourceArticles: articleContexts};
   const model = process.env.DEEPSEEK_MODEL ?? "deepseek-flash";
   const requestBody = {
     model,
@@ -132,13 +113,14 @@ export async function analyzeTopicWithDeepSeek(
     return stableFallback;
   }
 
+  let correction = '';
   const maxAttempts = 2;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const request = attempt === 1 ? requestBody : {
       ...requestBody,
       messages: [...requestBody.messages, {
         role: "user",
-        content: "上一次响应为空、被截断或无法解析为完整分析。请重新依据上述材料输出符合示例结构的完整 JSON 对象，正确转义字符串里的双引号，不要输出 Markdown 或额外解释。"
+        content: `上一次响应校验失败：${correction}。请重新依据上述材料输出完整 JSON 对象，修正指出的字段，正确转义字符串，不要输出 Markdown 或额外解释。`
       }]
     };
     let responseDetails: unknown;
@@ -186,18 +168,19 @@ export async function analyzeTopicWithDeepSeek(
       }
       const parsed: unknown = JSON.parse(content);
       failureStatus = "invalid-analysis";
-      if (!hasCompleteAnalysis(parsed, topic)) {
-        throw new Error("DeepSeek returned incomplete analysis fields");
-      }
+      const cleaned = cleanGeneratedNewsValue(parsed);
+      const coreErrors = analysisCoreErrors(cleaned);
+      if (coreErrors.length) throw new Error(`DeepSeek analysis validation: ${coreErrors.join('; ')}`);
       failureStatus = "exception";
-      const analysis = normalizeAnalysis(cleanGeneratedNewsValue(parsed), fallback, model, previousAnalysis);
+      const analysis = {...normalizeAnalysis(cleaned, topic, model, previousAnalysis), sourceArticles: articleContexts};
       onTrace?.({
-        provider: "deepseek", model, status: "ok", durationMs: Date.now() - startedAt,
-        usedFallback: false, request, response: responseDetails
+        provider: "deepseek", model, status: analysis.analysisState === 'partial' ? 'partial-analysis' : 'ok', durationMs: Date.now() - startedAt,
+        usedFallback: false, error: analysis.validationWarnings?.join('; '), request, response: responseDetails
       });
       return analysis;
     } catch (error) {
       const message = error instanceof Error ? error.message : "unknown error";
+      correction = message.slice(0, 1500);
       const retry = failureStatus !== "exception" && attempt < maxAttempts;
       onTrace?.({
         provider: "deepseek", model,
@@ -212,21 +195,10 @@ export async function analyzeTopicWithDeepSeek(
   return stableFallback;
 }
 
-function hasCompleteAnalysis(value: unknown, topic: TopicGroup) {
-  const hasText = (record: Record<string, unknown>, fields: string[]) =>
-    fields.every((field) => Boolean(toStringValue(record[field])));
-  const isScore = (value: unknown) =>
-    typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
-  if (!isRecord(value) || !hasText(value, ["summary", "detailedContent", "outsiderContext"]) ||
-      !isRecord(value.battle) || !Array.isArray(value.platformAnalyses)) return false;
-  const battle = value.battle;
-  if (!hasText(battle, ["redLabel", "blueLabel", "redRationale", "blueRationale"]) ||
-      !isScore(battle.redScore) || !isScore(battle.blueScore)) return false;
-  if (!value.platformAnalyses.every((item) => isRecord(item) &&
-      hasText(item, ["sourceId", "sourceName", "attitude", "evidence"]) &&
-      ["red", "blue", "neutral"].includes(String(item.stance)) && isScore(item.confidence))) return false;
-  const analyzedSources = new Set(value.platformAnalyses.map((item) => item.sourceId));
-  return topic.occurrences.slice(0, 10).every((item) => analyzedSources.has(item.sourceId));
+function analysisCoreErrors(value: unknown): string[] {
+  if (!isRecord(value)) return ['response must be a JSON object'];
+  return ['summary', 'detailedContent'].filter(key => !toStringValue(value[key]))
+    .map(key => `${key} must be a nonempty string`);
 }
 
 function buildAnalysisSystemPrompt() {return newsroomPrompt('analysis');}
@@ -246,6 +218,7 @@ function toPromptPayload(topic: TopicGroup, articleContexts: ArticleContext[], p
       rank: item.rank,
       title: item.title,
       description: item.description,
+      url: item.url,
       heatText: item.heatText,
       heatValue: item.heatValue,
       provider: item.provider,
@@ -274,194 +247,90 @@ function toPromptPayload(topic: TopicGroup, articleContexts: ArticleContext[], p
 
 function normalizeAnalysis(
   value: unknown,
-  fallback: TopicAnalysis,
+  topic: TopicGroup,
   model: string,
   previousAnalysis?: TopicAnalysis
 ): TopicAnalysis {
-  if (!isRecord(value)) {
-    return fallback;
-  }
+  // Core fields were checked after prose cleaning; auxiliary sections are independent.
+  const record = value as Record<string, unknown>;
+  const warnings: string[] = [];
+  const battle = isRecord(record.battle) ? record.battle : {};
+  const battleAvailable = ['redLabel', 'blueLabel', 'redRationale', 'blueRationale'].every(key => !!toStringValue(battle[key])) &&
+    isScore(battle.redScore) && isScore(battle.blueScore) && battle.redScore + battle.blueScore > 0;
+  if (!battleAvailable) warnings.push('battle requires supported labels, rationales and numeric scores in 0..100');
+  if (!toStringValue(record.outsiderContext)) warnings.push('outsiderContext is missing');
 
-  const battle = isRecord(value.battle) ? value.battle : {};
-  const redScore = clamp(toNumber(battle.redScore) ?? fallback.battle.redScore);
-  const blueScore = clamp(toNumber(battle.blueScore) ?? fallback.battle.blueScore);
-  const pair = stabilizePair(normalizePair(redScore, blueScore), previousAnalysis);
-  const platformAnalyses = Array.isArray(value.platformAnalyses)
-    ? value.platformAnalyses.filter(isRecord).map((item, index) => ({
-        sourceId: toStringValue(item.sourceId) || fallback.platformAnalyses[index]?.sourceId || "unknown",
-        sourceName: toStringValue(item.sourceName) || fallback.platformAnalyses[index]?.sourceName || "未知平台",
-        attitude: toStringValue(item.attitude) || fallback.platformAnalyses[index]?.attitude || "暂无明确态度。",
-        stance: normalizeStance(item.stance),
-        confidence: clamp(toNumber(item.confidence) ?? 55),
-        evidence: toStringValue(item.evidence) || fallback.platformAnalyses[index]?.evidence || "基于榜单信号推断。"
-      }))
-    : fallback.platformAnalyses;
-
-  return {
-    summary: toStringValue(value.summary) || fallback.summary,
-    detailedContent: toStringValue(value.detailedContent) || fallback.detailedContent,
-    outsiderContext: toStringValue(value.outsiderContext) || fallback.outsiderContext,
-    ...(toStringValue(value.editorialTake)?{editorialTake:toStringValue(value.editorialTake)}:{}),
-    battle: {
-      redLabel: previousAnalysis?.battle.redLabel || toStringValue(battle.redLabel) || fallback.battle.redLabel,
-      blueLabel: previousAnalysis?.battle.blueLabel || toStringValue(battle.blueLabel) || fallback.battle.blueLabel,
-      redScore: pair.red,
-      blueScore: pair.blue,
-      redRationale: toStringValue(battle.redRationale) || fallback.battle.redRationale,
-      blueRationale: toStringValue(battle.blueRationale) || fallback.battle.blueRationale
-    },
-    platformAnalyses: uniquePlatformAnalyses(platformAnalyses),
-    model,
-    changeReason: toStringValue(value.changeReason) || (previousAnalysis ? "沿用历史分析锚点，未发现足以改变对抗结构的新信息。" : "首次分析")
-  };
-}
-
-function stabilizeAnalysis(
-  analysis: TopicAnalysis,
-  previousAnalysis: TopicAnalysis,
-  model: string,
-  changeReason: string
-): TopicAnalysis {
-  const pair = stabilizePair(
-    normalizePair(analysis.battle.redScore, analysis.battle.blueScore),
-    previousAnalysis
-  );
-
-  return {
-    ...analysis,
-    battle: {
-      ...analysis.battle,
-      redLabel: previousAnalysis.battle.redLabel,
-      blueLabel: previousAnalysis.battle.blueLabel,
-      redScore: pair.red,
-      blueScore: pair.blue
-    },
-    model,
-    changeReason
-  };
-}
-
-function uniqueOccurrencesBySource(occurrences: TopicOccurrence[]) {
-  const seen = new Set<string>();
-  return occurrences.filter((item) => {
-    if (seen.has(item.sourceId)) {
-      return false;
-    }
-    seen.add(item.sourceId);
-    return true;
+  const sourceNames = new Map(topic.occurrences.slice(0, 10).map(item => [item.sourceId, item.sourceName]));
+  const platforms = new Map<string, PlatformAnalysis>();
+  if (!Array.isArray(record.platformAnalyses)) warnings.push('platformAnalyses must be an array');
+  else record.platformAnalyses.forEach((item: unknown, index: number) => {
+    const path = `platformAnalyses[${index}]`;
+    if (!isRecord(item)) {warnings.push(`${path} must be an object`); return;}
+    const sourceId = toStringValue(item.sourceId);
+    const stance = normalizeStance(item.stance);
+    const errors = [
+      !sourceId || !sourceNames.has(sourceId) ? `${path}.sourceId must match a supplied source` : '',
+      !toStringValue(item.attitude) ? `${path}.attitude is missing` : '',
+      !toStringValue(item.evidence) ? `${path}.evidence is missing` : '',
+      !stance ? `${path}.stance must be red, blue or neutral` : '',
+      !isScore(item.confidence) ? `${path}.confidence must be a number in 0..100` : ''
+    ].filter(Boolean);
+    if (errors.length) {warnings.push(...errors); return;}
+    if (!platforms.has(sourceId!)) platforms.set(sourceId!, {
+      sourceId: sourceId!, sourceName: sourceNames.get(sourceId!)!,
+      attitude: toStringValue(item.attitude)!, evidence: toStringValue(item.evidence)!,
+      stance: stance!, confidence: item.confidence as number
+    });
   });
-}
-
-function uniquePlatformAnalyses(items: PlatformAnalysis[]) {
-  const seen = new Set<string>();
-  return items.filter((item) => {
-    const key = item.sourceId || item.sourceName;
-    if (seen.has(key)) {
-      return false;
-    }
-    seen.add(key);
-    return true;
-  });
-}
-
-function buildPlatformAnalysis(item: TopicOccurrence, redScore: number, blueScore: number): PlatformAnalysis {
-  const sentiment = inferSentiment(`${item.title} ${item.description ?? ""}`);
-  const stance = redLeaning(sentiment) ? "red" : blueLeaning(sentiment) ? "blue" : "neutral";
-
+  for (const sourceId of sourceNames.keys()) if (!platforms.has(sourceId)) warnings.push(`platformAnalyses missing valid source ${sourceId}`);
+  const previous = analysisHasBattle(previousAnalysis) ? previousAnalysis : undefined;
+  const scores = battleAvailable ? stabilizePair(normalizePair(battle.redScore as number, battle.blueScore as number), previous) : undefined;
   return {
-    sourceId: item.sourceId,
-    sourceName: item.sourceName,
-    attitude: `${platformLens[item.sourceId] ?? "该平台提供了另一组观察视角"} 从现有榜单信号看，它更接近「${sentimentLabel(sentiment)}」语气。`,
-    stance,
-    confidence: stance === "red" ? redScore : stance === "blue" ? blueScore : 52,
-    evidence: `标题「${item.title}」位于 ${item.sourceName} #${item.rank}。`
+    summary: toStringValue(record.summary)!, detailedContent: toStringValue(record.detailedContent)!,
+    outsiderContext: toStringValue(record.outsiderContext) ?? '',
+    ...(toStringValue(record.editorialTake) ? {editorialTake: toStringValue(record.editorialTake)} : {}),
+    battle: scores ? {
+      redLabel: previous?.battle.redLabel || toStringValue(battle.redLabel)!,
+      blueLabel: previous?.battle.blueLabel || toStringValue(battle.blueLabel)!,
+      redRationale: toStringValue(battle.redRationale)!, blueRationale: toStringValue(battle.blueRationale)!,
+      redScore: scores.red, blueScore: scores.blue
+    } : emptyBattle(),
+    battleAvailable,
+    platformAnalyses: [...platforms.values()],
+    analysisState: warnings.length ? 'partial' : 'ready',
+    ...(warnings.length ? {validationWarnings: warnings} : {}),
+    model,
+    changeReason: toStringValue(record.changeReason)
   };
-}
-
-function inferRedLabel(topic: TopicGroup) {
-  if (topic.sentiment === "anger" || topic.sentiment === "dislike") {
-    return "质疑与不满正在升温";
-  }
-  if (topic.sentiment === "anxiety") {
-    return "风险与担忧被放大";
-  }
-  if (topic.sentiment === "debate") {
-    return "争议方要求解释";
-  }
-  return "警惕与质疑侧";
-}
-
-function inferBlueLabel(topic: TopicGroup) {
-  if (topic.sentiment === "curiosity") {
-    return "求证与围观需求";
-  }
-  if (topic.sentiment === "love" || topic.sentiment === "like") {
-    return "支持与喜爱侧";
-  }
-  if (topic.sentiment === "entertainment") {
-    return "娱乐化传播侧";
-  }
-  return "解释与观察侧";
-}
-
-function scoreSentiments(sentiments: Sentiment[], targets: Sentiment[], multiplier = 1) {
-  return sentiments.filter((sentiment) => targets.includes(sentiment)).length * 8 * multiplier;
-}
-
-function redLeaning(sentiment: Sentiment) {
-  return ["anger", "dislike", "anxiety", "debate"].includes(sentiment);
-}
-
-function blueLeaning(sentiment: Sentiment) {
-  return ["curiosity", "love", "like", "entertainment"].includes(sentiment);
 }
 
 function normalizePair(red: number, blue: number) {
-  const safeRed = clamp(red);
-  const safeBlue = clamp(blue);
-  const total = safeRed + safeBlue || 100;
-  return {
-    red: Math.round((safeRed / total) * 100),
-    blue: Math.round((safeBlue / total) * 100)
-  };
+  const total = red + blue;
+  const normalizedRed = Math.round(red / total * 100);
+  return {red: normalizedRed, blue: 100 - normalizedRed};
 }
 
-function stabilizePair(pair: { red: number; blue: number }, previousAnalysis?: TopicAnalysis) {
-  if (!previousAnalysis) {
-    return pair;
-  }
-
+function stabilizePair(pair: {red: number; blue: number}, previousAnalysis?: TopicAnalysis) {
+  if (!previousAnalysis) return pair;
   const previousPair = normalizePair(previousAnalysis.battle.redScore, previousAnalysis.battle.blueScore);
-  const maxDelta = parseStableScoreDelta();
-  const red = Math.max(previousPair.red - maxDelta, Math.min(previousPair.red + maxDelta, pair.red));
-
-  return {
-    red,
-    blue: 100 - red
-  };
-}
-
-function parseStableScoreDelta() {
   const parsed = Number(process.env.WCCAT_AI_STABLE_SCORE_DELTA ?? 10);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 10;
+  const maxDelta = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 10;
+  const red = Math.max(previousPair.red - maxDelta, Math.min(previousPair.red + maxDelta, pair.red));
+  return {red, blue: 100 - red};
 }
 
-function clamp(value: number) {
-  return Math.max(5, Math.min(95, Math.round(value)));
+function isScore(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
 }
-
-function toNumber(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
 function toStringValue(value: unknown) {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
-
-function normalizeStance(value: unknown): PlatformAnalysis["stance"] {
-  return value === "red" || value === "blue" || value === "neutral" ? value : "neutral";
+function normalizeStance(value: unknown): PlatformAnalysis['stance'] | undefined {
+  if (value === 'red' || value === 'blue' || value === 'neutral') return value;
+  // Only unambiguous equivalents are normalized; free-text opinion is never guessed.
+  if (value === '中性' || value === '中立') return 'neutral';
+  return undefined;
 }
-
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  return !!value && typeof value === 'object' && !Array.isArray(value);
 }
