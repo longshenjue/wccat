@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { getChinaDateTime } from "@/lib/date";
 import { InsightImage } from "@/components/insight-image";
-import {AnalysisComments, AnalysisEvidence} from './analysis-evidence';
-import {analysisHasBattle} from '@/lib/analysis-state';
+import {AnalysisComments, AnalysisEvidence, AnalysisSourcePreview} from './analysis-evidence';
+import {AnalysisBattle} from './analysis-battle';
+import {analysisHasProse} from '@/lib/analysis-state';
+import {topicEvidenceTexts} from '@/lib/topic-sharing/evidence';
 import {RelatedDevelopments} from './related-developments';
 import type { DailyReportTopic, WccatDailyReport } from "@/lib/daily-report";
 import { sentimentLabel } from "@/lib/sentiment";
@@ -172,9 +174,10 @@ function DailyTopicCard({
 
 function DailyTopicInsight({ topic }: { topic: DailyReportTopic }) {
   const analysis = topic.aiAnalysis;
-  const hasProse = Boolean(analysis && analysis.model !== "local-rules" && analysis.analysisState !== "unavailable" && analysis.detailedContent.trim());
-  const battle = analysisHasBattle(analysis) ? analysis!.battle : undefined;
+  const hasProse = analysisHasProse(analysis);
+  const descriptions = hasProse ? [] : topicEvidenceTexts({title:topic.title, summary:topic.oneLine, context:topic.whyItMatters});
   const hasPlatforms = hasProse && Boolean(analysis?.platformAnalyses.length);
+  const articles = [...(topic.sourceArticles??[]),...(topic.research?.documents.filter(doc=>doc.purpose==='event').map(doc=>({sourceId:'reporting',sourceName:doc.publisher,title:doc.title,url:doc.url,text:doc.text}))??[])];
 
   return (
     <section className="detail-card insight-card battle-card daily-insight-card">
@@ -183,7 +186,7 @@ function DailyTopicInsight({ topic }: { topic: DailyReportTopic }) {
         <div>
           <p className="eyebrow">{hasProse ? "Tactical Analysis" : "Daily Signal"}</p>
           <small>
-            {hasProse ? `Daily · ${analysis!.model}` : analysis ? "深入分析暂不可用" : "尚未生成深入分析"}
+            {hasProse ? `Daily · ${analysis!.model}` : analysis ? "深入分析暂不可用" : "本期未预生成深入分析"}
           </small>
         </div>
         <span className="sync-badge">{topic.dailyScore}</span>
@@ -194,37 +197,22 @@ function DailyTopicInsight({ topic }: { topic: DailyReportTopic }) {
         <InsightImage label={topic.photo?.publisher??"24H SIGNAL"} src={topic.photo?`data:image/webp;base64,${topic.photo.dataBase64}`:proxiedImageSrc(topic.cover!, topic.coverSourceId)} />
       ) : null}
 
-      <section className="insight-block summary-core">
+      {hasProse && analysis!.summary.trim() ? <section className="insight-block summary-core">
         <span className="card-label">Summary</span>
-        <p>{hasProse ? analysis!.summary || "摘要待补充，正文已保留。" : topic.oneLine}</p>
-      </section>
-
-      {battle ? <section className="versus-panel">
-        <div className="versus-labels">
-          <strong>{battle.redLabel}</strong>
-          <em>VS</em>
-          <strong>{battle.blueLabel}</strong>
-        </div>
-        <div className="energy-duel" aria-label="AI 观点解读，非民意统计">
-          <div className="energy red-energy" style={{ width: `${battle.redScore}%` }} />
-          <div className="energy blue-energy" style={{ width: `${battle.blueScore}%` }} />
-          <span className="energy-score red-score">{battle.redScore}</span>
-          <span className="energy-score blue-score">{battle.blueScore}</span>
-        </div>
-        <p className="comment-sampling-note">AI 观点解读，非民意统计。</p>
-        <div className="duel-rationale">
-          <p>{battle.redRationale}</p>
-          <p>{battle.blueRationale}</p>
-        </div>
+        <p>{analysis!.summary}</p>
       </section> : null}
+
+      <AnalysisBattle analysis={analysis}/>
+
+      {descriptions.length ? <section className="insight-block source-description"><span className="card-label">来源内容</span>{descriptions.slice(0,2).map(text=><p key={text}>{text}</p>)}</section> : null}
+
+      {!hasProse && !descriptions.length ? <AnalysisSourcePreview analysis={analysis} articles={articles}/> : null}
 
       {hasProse ? <section className="insight-block">
         <span className="card-label">Analysis</span>
         <p>{analysis!.detailedContent}</p>
         {analysis!.outsiderContext ? <p>{analysis!.outsiderContext}</p> : null}
-      </section> : <section className="insight-block"><span className="card-label">分析状态</span><p>{analysis ? "深入分析暂不可用。以下展示已取得的来源材料。" : "尚未生成深入分析。以下展示已取得的来源材料。"}</p></section>}
-
-      <AnalysisEvidence analysis={analysis} articles={[...(topic.sourceArticles??[]),...(topic.research?.documents.filter(doc=>doc.purpose==='event').map(doc=>({sourceId:'reporting',sourceName:doc.publisher,title:doc.title,url:doc.url,text:doc.text}))??[])]}/>
+      </section> : null}
 
       <AnalysisComments analysis={analysis} observations={topic.readerComments}/>
 
@@ -250,6 +238,8 @@ function DailyTopicInsight({ topic }: { topic: DailyReportTopic }) {
         <span className="card-label">{hasPlatforms ? "Platform Matrix" : "Source Links"}</span>
         {hasPlatforms ? <DailyPlatformMatrix topic={topic} /> : <DailySourceLinks topic={topic} />}
       </section>
+
+      <AnalysisEvidence analysis={analysis} articles={articles}/>
     </section>
   );
 }
@@ -289,7 +279,7 @@ function DailySourceLinks({ topic }: { topic: DailyReportTopic }) {
       {topic.links.map((link) => (
         <a href={link.url} key={`${link.sourceId}-${link.url}`} rel="noreferrer" target="_blank">
           <b>{link.sourceName}</b>
-          <small>{link.title}</small>
+          {link.title !== topic.title ? <small>{link.title}</small> : null}
         </a>
       ))}
     </div>

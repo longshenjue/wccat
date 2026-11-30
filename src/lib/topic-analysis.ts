@@ -5,7 +5,7 @@ import { sentimentLabel } from "./sentiment";
 import type { ArticleContext } from "./fulltext";
 import type {CommentExamples} from './comments/types';
 import type {TopicReaderComment} from './topic-sharing/types';
-import {analysisHasBattle} from './analysis-state';
+import {analysisHasBattle,TOPIC_ANALYSIS_POLICY_VERSION} from './analysis-state';
 
 export type BattleStance = {
   redLabel: string;
@@ -26,6 +26,8 @@ export type PlatformAnalysis = {
 };
 
 export type TopicAnalysis = {
+  analysisPolicyVersion?: number;
+  analysisRefreshAttemptedVersion?: number;
   analysisState?: 'ready' | 'partial' | 'unavailable';
   battleAvailable?: boolean;
   sourceArticles?: ArticleContext[];
@@ -256,9 +258,10 @@ function normalizeAnalysis(
   const warnings: string[] = [];
   if (!toStringValue(record.summary)) warnings.push('summary is missing; detailedContent retained');
   const battle = isRecord(record.battle) ? record.battle : {};
-  const battleAvailable = ['redLabel', 'blueLabel', 'redRationale', 'blueRationale'].every(key => !!toStringValue(battle[key])) &&
+  const battleAvailable = ['redLabel', 'blueLabel'].every(key => !!toStringValue(battle[key])) &&
     isScore(battle.redScore) && isScore(battle.blueScore) && battle.redScore + battle.blueScore > 0;
-  if (!battleAvailable) warnings.push('battle requires supported labels, rationales and numeric scores in 0..100');
+  if (!battleAvailable) warnings.push('battle comparison unavailable; story retained');
+  else if (!toStringValue(battle.redRationale) || !toStringValue(battle.blueRationale)) warnings.push('battle rationale is missing; labels and scores retained');
   if (!toStringValue(record.outsiderContext)) warnings.push('outsiderContext is missing');
 
   const sourceNames = new Map(topic.occurrences.slice(0, 10).map(item => [item.sourceId, item.sourceName]));
@@ -293,7 +296,7 @@ function normalizeAnalysis(
     battle: scores ? {
       redLabel: previous?.battle.redLabel || toStringValue(battle.redLabel)!,
       blueLabel: previous?.battle.blueLabel || toStringValue(battle.blueLabel)!,
-      redRationale: toStringValue(battle.redRationale)!, blueRationale: toStringValue(battle.blueRationale)!,
+      redRationale: toStringValue(battle.redRationale) ?? '', blueRationale: toStringValue(battle.blueRationale) ?? '',
       redScore: scores.red, blueScore: scores.blue
     } : emptyBattle(),
     battleAvailable,
@@ -301,6 +304,7 @@ function normalizeAnalysis(
     analysisState: warnings.length ? 'partial' : 'ready',
     ...(warnings.length ? {validationWarnings: warnings} : {}),
     model,
+    analysisPolicyVersion: TOPIC_ANALYSIS_POLICY_VERSION,
     changeReason: toStringValue(record.changeReason)
   };
 }

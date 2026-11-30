@@ -44,11 +44,12 @@ export async function researchTopicShare(source:TopicShareSource,options:Options
  const anchors=(plan.anchors?.length?plan.anchors:plan.queries.flatMap(query=>query.query.match(/[\p{L}][\p{L}\p{N}-]{3,}/gu)??[])).filter(word=>!/^(?:army|epa|dnr|lead|government|military|news|official|update|latest|what|when|with|from|this|that|美国|政府|陆军|环境|安全)$/i.test(word));
  options.log?.('info',`主动补充查询：${plan.queries.length} 个查询，最多读取 6 篇正文。`);
  const candidates:Array<{url:string;purpose:'event'|'background';anchors?:string[];publishedAt?:string;query?:string}>=source.links.slice(0,2).filter(link=>!/(?:baidu\.com\/s\?|s\.weibo\.com|\/search[/?]|\/hot\/)/i.test(link.url)).map(link=>({url:link.url,purpose:'event'}));
+ const resolvedGoogleUrls=new Map<string,string>();
  for(const query of plan.queries){
   if(signal.aborted)break;
   try{
    if(options.search)reserveRequest();
-   const hits=options.search?await options.search(query):await searchResearchSources(query,{read,fetch:options.fetch,signal,onApiRequest:reserveRequest});
+   const hits=options.search?await options.search(query):await searchResearchSources(query,{read,fetch:options.fetch,signal,onApiRequest:reserveRequest,resolvedGoogleUrls,onDiagnostic:(message,level='warn')=>{if(level==='warn')pack.warnings.push(message);options.log?.(level,message);}});
    options.log?.('info',`查询「${query.query}」返回 ${hits.length} 条候选。`);
    // Favor original agencies over aggregators while preserving provider order otherwise.
    const sorted=[...hits].sort((a,b)=>Number(/\.(gov|mil|int)\//i.test(b.url))-Number(/\.(gov|mil|int)\//i.test(a.url)));

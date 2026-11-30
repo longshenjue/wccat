@@ -52,7 +52,7 @@ export async function precomputeCommentExamples(snapshot:DailySnapshot,supplemen
  const generation=writeGeneration(),existing=readTopicAnalysesForDate(snapshot.date);
  for(const topic of snapshot.topics.slice(0,commentTopicLimit())){
   const log:CommentLog=(level,message)=>console[level](`[WcCAT][comments] #${topic.rank} ${message}`);
-  const analysis=existing[topic.id]??buildFallbackTopicAnalysis(topic),enriched=await enrichTopicComments({...topic,occurrences:[...(supplementalLinks[topic.id]??[]),...topic.occurrences]},analysis,log,{discover:()=>discoverHourlyTopicDiscussions(topic,snapshot)});
+  const analysis=existing[topic.id]??buildFallbackTopicAnalysis(topic),enriched=await enrichTopicComments({...topic,occurrences:[...(supplementalLinks[topic.id]??[]),...topic.occurrences]},analysis,log,{discover:()=>discoverHourlyTopicDiscussions(topic,snapshot,{log})});
   if(enriched.commentExamples||analysis.commentExamples||enriched.readerComments?.length)guardedWrite(getDb(),()=>{
    // Comments must not overwrite a newer analysis produced while collection/translation was running.
    const current=readTopicAnalysesForDate(snapshot.date)[topic.id];

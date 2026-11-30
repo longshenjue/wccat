@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { getChinaDateTime } from "@/lib/date";
 import { InsightImage } from "@/components/insight-image";
-import {AnalysisComments, AnalysisEvidence} from './analysis-evidence';
-import {analysisHasBattle} from '@/lib/analysis-state';
+import {AnalysisComments, AnalysisEvidence, AnalysisSourcePreview} from './analysis-evidence';
+import {AnalysisBattle} from './analysis-battle';
+import {analysisHasProse} from '@/lib/analysis-state';
+import {topicEvidenceTexts} from '@/lib/topic-sharing/evidence';
 import { normalizeExternalUrl } from "@/lib/links";
 import { inferSentiment, sentimentLabel } from "@/lib/sentiment";
 import type { TopicAnalysis } from "@/lib/topic-analysis";
@@ -285,6 +287,7 @@ function TopicCard({
   analysis?: TopicAnalysis;
 }) {
   const lead = topic.occurrences[0];
+  const description = analysisHasProse(analysis) ? analysis.summary || analysis.detailedContent : sourceDescriptions(topic)[0]?.text;
 
   return (
     <article className={isActive ? "active topic-card" : "topic-card"} id={topic.id} onClick={onSelect}>
@@ -294,7 +297,7 @@ function TopicCard({
           <h4>{topic.title}</h4>
           <span className={`signal ${topic.signal}`}>{signalLabel(topic.signal)}</span>
         </div>
-        <p>{hasAnalysisProse(analysis) ? analysis.summary || analysis.detailedContent : topic.occurrences.find(item => item.description?.trim())?.description ?? "尚未取得正文，点击查看来源。"}</p>
+        {description ? <p>{description}</p> : null}
         <div className="link-row" onClick={(event) => event.stopPropagation()}>
           {topic.occurrences.slice(0, 5).map((item) => (
             <a
@@ -323,8 +326,8 @@ function TopicInsight({
   topic: TopicGroup;
 }) {
   const heroImage = topic.occurrences.find((item) => item.cover);
-  const hasProse = hasAnalysisProse(analysis);
-  const battle = analysisHasBattle(analysis) ? analysis!.battle : undefined;
+  const hasProse = analysisHasProse(analysis);
+  const descriptions = hasProse ? [] : sourceDescriptions(topic);
   const hasPlatforms = hasProse && analysis.platformAnalyses.length > 0;
 
   return (
@@ -333,7 +336,7 @@ function TopicInsight({
       <div className="insight-head">
         <div>
           <p className="eyebrow">Tactical Analysis</p>
-          <small>{hasProse ? `AI · ${analysis.model}${analysis.analysisState === "partial" ? " · 部分分析" : ""}` : analysis ? "深入分析暂不可用" : "尚未生成深入分析"}</small>
+          <small>{hasProse ? `AI · ${analysis.model}${analysis.analysisState === "partial" ? " · 部分分析" : ""}` : analysis ? "深入分析暂不可用" : "本期未预生成深入分析"}</small>
         </div>
         <span className="sync-badge">{topic.heatScore}</span>
       </div>
@@ -346,26 +349,16 @@ function TopicInsight({
       {hasProse && analysis.summary.trim() ? <section className="insight-block summary-core">
         <span className="card-label">Summary</span>
         <p>{analysis.summary}</p>
-      </section> : <section className="insight-block summary-core"><span className="card-label">分析状态</span><p>{hasProse ? "摘要待补充，正文已保留。" : analysis ? "深入分析暂不可用。以下展示已取得的来源材料。" : "尚未生成深入分析。以下展示已取得的来源材料。"}</p></section>}
-
-      {battle ? <section className="versus-panel">
-        <div className="versus-labels">
-          <strong>{battle.redLabel}</strong>
-          <em>VS</em>
-          <strong>{battle.blueLabel}</strong>
-        </div>
-        <div className="energy-duel" aria-label="AI 观点解读，非民意统计">
-          <div className="energy red-energy" style={{ width: `${battle.redScore}%` }} />
-          <div className="energy blue-energy" style={{ width: `${battle.blueScore}%` }} />
-          <span className="energy-score red-score">{battle.redScore}</span>
-          <span className="energy-score blue-score">{battle.blueScore}</span>
-        </div>
-        <p className="comment-sampling-note">AI 观点解读，非民意统计。</p>
-        <div className="duel-rationale">
-          <p>{battle.redRationale}</p>
-          <p>{battle.blueRationale}</p>
-        </div>
       </section> : null}
+
+      <AnalysisBattle analysis={analysis}/>
+
+      {descriptions.length ? <section className="insight-block source-description">
+        <span className="card-label">来源内容</span>
+        {descriptions.slice(0, 2).map(({item,text})=><div key={`${item.sourceId}-${item.url}`}><p>{text}</p><a href={externalHref(item)} rel="noreferrer" target="_blank">{item.sourceName} ↗</a></div>)}
+      </section> : null}
+
+      {!hasProse && !descriptions.length ? <AnalysisSourcePreview analysis={analysis}/> : null}
 
       {hasProse ? <section className="insight-block">
         <span className="card-label">Analysis</span>
@@ -373,20 +366,26 @@ function TopicInsight({
         {analysis.outsiderContext ? <p>{analysis.outsiderContext}</p> : null}
       </section> : null}
 
-      <AnalysisEvidence analysis={analysis}/>
-
       <AnalysisComments analysis={analysis}/>
 
       <section className="insight-block">
         <span className="card-label">{hasPlatforms ? "Platform Matrix" : "来源链接"}</span>
-        {hasPlatforms ? <PlatformAttitudes analysis={analysis} occurrences={topic.occurrences} /> : <div className="daily-source-links">{topic.occurrences.slice(0,8).map((item,index)=><a href={externalHref(item)} key={`${item.sourceId}-${index}`} rel="noreferrer" target="_blank"><b>{item.sourceName}</b><small>{item.description || item.title}</small></a>)}</div>}
+        {hasPlatforms ? <PlatformAttitudes analysis={analysis} occurrences={topic.occurrences} /> : <div className="daily-source-links">{topic.occurrences.slice(0,8).map((item,index)=><a href={externalHref(item)} key={`${item.sourceId}-${index}`} rel="noreferrer" target="_blank"><b>{item.sourceName}</b><small>#{item.rank}</small></a>)}</div>}
       </section>
+
+      <AnalysisEvidence analysis={analysis}/>
     </section>
   );
 }
 
-function hasAnalysisProse(analysis: TopicAnalysis | undefined): analysis is TopicAnalysis {
-  return Boolean(analysis && analysis.model !== "local-rules" && analysis.analysisState !== "unavailable" && analysis.detailedContent.trim());
+function sourceDescriptions(topic: TopicGroup) {
+  const seen = new Set<string>();
+  return topic.occurrences.flatMap(item => {
+    const text = topicEvidenceTexts({title: topic.title, detail: item.description})[0];
+    if (!text || seen.has(text)) return [];
+    seen.add(text);
+    return [{item, text}];
+  });
 }
 
 function PlatformAttitudes({

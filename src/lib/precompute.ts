@@ -11,11 +11,12 @@ import { analyzeTopicWithDeepSeek, buildFallbackTopicAnalysis, type TopicAnalysi
 import type { DailySnapshot } from "./types";
 import {MaintenanceError,guardedWrite} from "./maintenance";
 import {precomputeCommentExamples} from './comments/runtime';
+import {analysisHasBattle,analysisHasProse,TOPIC_ANALYSIS_POLICY_VERSION} from './analysis-state';
 import {prepareHourlyTopicReporting} from './hourly-reporting';
 
 const defaultLimit = 1;
 
-export async function precomputeTopicAnalyses(snapshot: DailySnapshot, top?: number,options:{prepareReporting?:typeof prepareHourlyTopicReporting}={}) {
+export async function precomputeTopicAnalyses(snapshot: DailySnapshot, top?: number,options:{prepareReporting?:typeof prepareHourlyTopicReporting;force?:boolean}={}) {
   const generation = writeGeneration();
   const configuredLimit = Number(process.env.WCCAT_ANALYZE_TOPICS ?? defaultLimit);
   const limit = Number.isFinite(top) && top ? top : configuredLimit;
@@ -29,7 +30,8 @@ export async function precomputeTopicAnalyses(snapshot: DailySnapshot, top?: num
       return true;
     }
 
-    return canUpgradeLocalFallbacks && analysis.model === "local-rules";
+    return canUpgradeLocalFallbacks && (options.force || !analysisHasProse(analysis) ||
+      (/deepseek/i.test(analysis.model) && analysis.analysisPolicyVersion !== TOPIC_ANALYSIS_POLICY_VERSION && analysis.analysisRefreshAttemptedVersion !== TOPIC_ANALYSIS_POLICY_VERSION));
   });
 
   const skipped = candidates.length - topics.length;
@@ -48,7 +50,10 @@ export async function precomputeTopicAnalyses(snapshot: DailySnapshot, top?: num
       if(JSON.stringify(readTopicAnalysesForDate(snapshot.date)[topic.id])!==JSON.stringify(existingAnalysis)){
         console.log(`[WcCAT][AI] #${topic.rank} a newer analysis was saved; keeping it`);return false;
       }
-      saveTopicAnalysisToDb(snapshot.date,topic.id,{...analysis,sourceArticles:articleContexts,
+      const retained = analysis.model === 'local-rules' && analysisHasProse(existingAnalysis) ? {...existingAnalysis,analysisRefreshAttemptedVersion:TOPIC_ANALYSIS_POLICY_VERSION} : analysis;
+      const comparison = !analysisHasBattle(retained) && analysisHasBattle(existingAnalysis)
+        ? {battle:existingAnalysis!.battle,battleAvailable:true} : {};
+      saveTopicAnalysisToDb(snapshot.date,topic.id,{...retained,...comparison,sourceArticles:articleContexts,
         commentExamples:analysis.commentExamples??existingAnalysis?.commentExamples,
         readerComments:analysis.readerComments??existingAnalysis?.readerComments},generation,snapshot.evidenceRunIds,{topic,attemptId});
       return true;
@@ -62,7 +67,8 @@ export async function precomputeTopicAnalyses(snapshot: DailySnapshot, top?: num
         commentsEnabled:process.env.WCCAT_COMMENTS_ENABLED!=='false'&&process.env.WCCAT_COMMENTS_ENABLED!=='0'&&Number(process.env.WCCAT_COMMENT_TOPICS??10)!==0,
         log:(level,message)=>console[level](`[WcCAT][reporting] #${topic.rank} ${message}`)
       });
-      articleContexts=[...new Map([...reporting.articleContexts,...articleContexts].map(row=>[row.url,row])).values()].slice(0,4);
+      const freshUrls=new Set(reporting.articleContexts.map(row=>row.url));
+      articleContexts=[...reporting.articleContexts,...articleContexts.filter(row=>!freshUrls.has(row.url))].slice(0,4);
       commentLinks[topic.id]=reporting.commentLinks;
       const previous = readRecentTopicAnalysisBeforeDate(snapshot.date, topic.id);
       const previousAnalysis = previous?.analysis.model === "local-rules" ? undefined : previous?.analysis;
@@ -79,7 +85,9 @@ export async function precomputeTopicAnalyses(snapshot: DailySnapshot, top?: num
         }
       });
       if(!persist(analysis))continue;
-      if (analysis.model === "local-rules") {
+      if (analysis.model === "local-rules" && analysisHasProse(existingAnalysis)) {
+        console.warn(`[WcCAT] AI refresh unavailable for #${topic.rank}; preserved saved analysis and acquired articles. Retry explicitly with npm run analyze -- top=${safeLimit} --force.`);
+      } else if (analysis.model === "local-rules") {
         console.warn(`[WcCAT] AI analysis unavailable for #${topic.rank} ${topic.title}; saved local-rules fallback. Retry with npm run analyze -- top=${safeLimit}`);
       } else {
         console.log(`[WcCAT] analyzed #${topic.rank} ${topic.title} via ${analysis.model}`);

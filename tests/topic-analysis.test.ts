@@ -141,3 +141,11 @@ test('real zero endpoints and confidence survive without invented minimums',asyn
  assert.equal(result.battle.blueScore,100);
  assert.equal(result.platformAnalyses[0].confidence,0);
 });
+
+test('missing comparison rationales cannot erase valid AI labels and scores',async t=>{
+ setup(t,[JSON.stringify({...analysis,battle:{redLabel:'程序公正',blueLabel:'问责诉求',redScore:65,blueScore:35}})]);
+ const result=await analyzeTopicWithDeepSeek(topic);
+ assert.equal(result.battleAvailable,true);
+ assert.equal(result.battle.redScore,65);assert.equal(result.battle.blueScore,35);
+ assert.equal(result.battle.redRationale,'');assert.equal(result.analysisState,'partial');
+});

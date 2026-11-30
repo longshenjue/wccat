@@ -10,7 +10,7 @@ type CommentLink={sourceId:string;url:string};
 type Options={
  now?:()=>number;log?:CommentLog;commentsEnabled?:boolean;
  research?:(source:TopicShareSource)=>Promise<TopicShareSource>;
- discover?:(source:TopicShareSource,signal:AbortSignal)=>Promise<CommentLink[]>;
+ discover?:(source:TopicShareSource,signal:AbortSignal,log?:CommentLog)=>Promise<CommentLink[]>;
 };
 
 function hourlyReportingSource(topic:TopicGroup,snapshot:Pick<DailySnapshot,'date'|'generatedAt'>):TopicShareSource{
@@ -28,7 +28,7 @@ function hourlyReportingSource(topic:TopicGroup,snapshot:Pick<DailySnapshot,'dat
 /** Called after original threads produced no sample, including gated/403 originals. */
 export async function discoverHourlyTopicDiscussions(topic:TopicGroup,snapshot:Pick<DailySnapshot,'date'|'generatedAt'>,options:Options={}){
  if(!isCurrentHourlySnapshot(snapshot,(options.now??Date.now)()))return [];
- return (options.discover??discoverTopicDiscussions)(hourlyReportingSource(topic,snapshot),AbortSignal.timeout(15000));
+ return (options.discover??discoverTopicDiscussions)(hourlyReportingSource(topic,snapshot),AbortSignal.timeout(15000),options.log);
 }
 
 /** A retry of an old report must not silently attach today's reporting or comments. */

@@ -5,9 +5,9 @@ import {readPublicResearchText} from './research/public-fetch';
 import type {TopicShareSource} from './types';
 
 /** One extra focused search after empty original threads, never a full-comment crawl. */
-export async function discoverTopicDiscussions(source:TopicShareSource,signal:AbortSignal){
+export async function discoverTopicDiscussions(source:TopicShareSource,signal:AbortSignal,log?:(level:'info'|'warn',message:string)=>void){
  let requests=0;const reserve=()=>{if(++requests>8)throw Error('Discussion discovery limit');};
- const hits=await searchResearchSources({query:source.title+' 网友 评论',purpose:'event',language:'zh',date:source.date},{signal,onApiRequest:reserve,read:url=>readPublicResearchText(url,{signal,onRequest:reserve,maxBytes:1_000_000})});
+ const hits=await searchResearchSources({query:source.title+' 网友 评论',purpose:'event',language:'zh',date:source.date},{signal,onApiRequest:reserve,maxResolvedGoogleHits:2,onDiagnostic:(message,level='warn')=>log?.(level,message),read:url=>readPublicResearchText(url,{signal,onRequest:reserve,maxBytes:1_000_000})});
  const found=new Map<string,{sourceId:string;url:string}>();
  let pages=0;
  for(const hit of hits){
