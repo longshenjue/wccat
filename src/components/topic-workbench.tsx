@@ -294,7 +294,7 @@ function TopicCard({
           <h4>{topic.title}</h4>
           <span className={`signal ${topic.signal}`}>{signalLabel(topic.signal)}</span>
         </div>
-        <p>{hasAnalysisProse(analysis) ? analysis.summary : topic.occurrences.find(item => item.description?.trim())?.description ?? "尚未取得正文，点击查看来源。"}</p>
+        <p>{hasAnalysisProse(analysis) ? analysis.summary || analysis.detailedContent : topic.occurrences.find(item => item.description?.trim())?.description ?? "尚未取得正文，点击查看来源。"}</p>
         <div className="link-row" onClick={(event) => event.stopPropagation()}>
           {topic.occurrences.slice(0, 5).map((item) => (
             <a
@@ -343,10 +343,10 @@ function TopicInsight({
         <InsightImage label="LIVE SIGNAL" src={proxiedImageSrc(heroImage.cover as string, heroImage.sourceId)} />
       ) : null}
 
-      {hasProse ? <section className="insight-block summary-core">
+      {hasProse && analysis.summary.trim() ? <section className="insight-block summary-core">
         <span className="card-label">Summary</span>
         <p>{analysis.summary}</p>
-      </section> : <section className="insight-block summary-core"><span className="card-label">分析状态</span><p>{analysis ? "深入分析暂不可用。以下展示已取得的来源材料。" : "尚未生成深入分析。以下展示已取得的来源材料。"}</p></section>}
+      </section> : <section className="insight-block summary-core"><span className="card-label">分析状态</span><p>{hasProse ? "摘要待补充，正文已保留。" : analysis ? "深入分析暂不可用。以下展示已取得的来源材料。" : "尚未生成深入分析。以下展示已取得的来源材料。"}</p></section>}
 
       {battle ? <section className="versus-panel">
         <div className="versus-labels">
@@ -386,7 +386,7 @@ function TopicInsight({
 }
 
 function hasAnalysisProse(analysis: TopicAnalysis | undefined): analysis is TopicAnalysis {
-  return Boolean(analysis && analysis.model !== "local-rules" && analysis.analysisState !== "unavailable" && analysis.summary.trim() && analysis.detailedContent.trim());
+  return Boolean(analysis && analysis.model !== "local-rules" && analysis.analysisState !== "unavailable" && analysis.detailedContent.trim());
 }
 
 function PlatformAttitudes({

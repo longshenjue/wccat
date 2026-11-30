@@ -37,22 +37,28 @@ export function selectDailyStories(candidates:readonly DailyReportTopic[],groups
 /** Preserve stage boundaries and original wording when preparing a single story. */
 export function relatedDevelopmentText(topic:DailyReportTopic):string {
  return (topic.relatedDevelopments??[]).map(stage=>{
-  const evidence=topicEvidenceTexts({title:stage.title,summary:stage.oneLine,context:stage.whyItMatters,analysis:stage.aiAnalysis});
+  const evidence=storyEvidenceTexts(stage);
   const detail=[stage.aiAnalysis?.detailedContent,stage.aiAnalysis?.summary,...evidence].find(text=>text&&evidence.includes(text));
   return [stage.title,detail].filter(Boolean).join('：');
  }).join('\n');
 }
 
+/** Current reporting bodies remain useful independently of generated interpretation. */
+function storyEvidenceTexts(topic:DailyReportTopic):string[] {
+ const documents=[...(topic.research?.documents??[]).filter(doc=>doc.purpose==='event'),...(topic.aiAnalysis?.sourceArticles??[])];
+ return topicEvidenceTexts({title:topic.title,summary:topic.oneLine,context:topic.whyItMatters,analysis:topic.aiAnalysis,research:{documents}});
+}
+
 /** A related headline or ranking template alone is not an explanatory source. */
 export function dailyStoryEvidence(topic:DailyReportTopic){
- return [topic,...topic.relatedDevelopments??[]].map(stage=>({topic:stage,texts:topicEvidenceTexts({title:stage.title,summary:stage.oneLine,context:stage.whyItMatters,analysis:stage.aiAnalysis})})).filter(stage=>stage.texts.length>0);
+ return [topic,...topic.relatedDevelopments??[]].map(stage=>({topic:stage,texts:storyEvidenceTexts(stage)})).filter(stage=>stage.texts.length>0);
 }
 
 /** Research backfill and final card selection must count the same supported stories. */
 export function supportsDailyStoryHighlight(topic:DailyReportTopic,currentReporting=false):boolean {
- return dailyStoryEvidence(topic).length>0&&(!currentReporting||!!topic.research?.documents.some(doc=>doc.purpose==='event'));
+ return dailyStoryEvidence(topic).length>0&&(!currentReporting||(!!topic.research?.documents.some(doc=>doc.purpose==='event'&&doc.text.trim())||!!topic.aiAnalysis?.sourceArticles?.some(doc=>doc.text.trim())));
 }
 
 export function dailyStoryLinks(topic:DailyReportTopic):DailyReportTopic['links'] {
- return [...new Map([topic,...topic.relatedDevelopments??[]].flatMap(stage=>stage.links).map(link=>[link.url,link])).values()];
+ return [...new Map([topic,...topic.relatedDevelopments??[]].flatMap(stage=>[...stage.links,...(stage.research?.documents??[]).filter(doc=>doc.purpose==='event').map(doc=>({sourceId:'reporting',sourceName:doc.publisher,title:doc.title,url:doc.url})),...(stage.aiAnalysis?.sourceArticles??[]).map(({sourceId,sourceName,title,url})=>({sourceId,sourceName,title,url}))]).map(link=>[link.url,link])).values()];
 }

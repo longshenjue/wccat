@@ -197,7 +197,7 @@ export async function analyzeTopicWithDeepSeek(
 
 function analysisCoreErrors(value: unknown): string[] {
   if (!isRecord(value)) return ['response must be a JSON object'];
-  return ['summary', 'detailedContent'].filter(key => !toStringValue(value[key]))
+  return ['detailedContent'].filter(key => !toStringValue(value[key]))
     .map(key => `${key} must be a nonempty string`);
 }
 
@@ -254,6 +254,7 @@ function normalizeAnalysis(
   // Core fields were checked after prose cleaning; auxiliary sections are independent.
   const record = value as Record<string, unknown>;
   const warnings: string[] = [];
+  if (!toStringValue(record.summary)) warnings.push('summary is missing; detailedContent retained');
   const battle = isRecord(record.battle) ? record.battle : {};
   const battleAvailable = ['redLabel', 'blueLabel', 'redRationale', 'blueRationale'].every(key => !!toStringValue(battle[key])) &&
     isScore(battle.redScore) && isScore(battle.blueScore) && battle.redScore + battle.blueScore > 0;
@@ -286,7 +287,7 @@ function normalizeAnalysis(
   const previous = analysisHasBattle(previousAnalysis) ? previousAnalysis : undefined;
   const scores = battleAvailable ? stabilizePair(normalizePair(battle.redScore as number, battle.blueScore as number), previous) : undefined;
   return {
-    summary: toStringValue(record.summary)!, detailedContent: toStringValue(record.detailedContent)!,
+    summary: toStringValue(record.summary) ?? '', detailedContent: toStringValue(record.detailedContent)!,
     outsiderContext: toStringValue(record.outsiderContext) ?? '',
     ...(toStringValue(record.editorialTake) ? {editorialTake: toStringValue(record.editorialTake)} : {}),
     battle: scores ? {

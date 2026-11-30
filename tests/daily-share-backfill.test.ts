@@ -37,6 +37,21 @@ test('backfills only English, skips valid cached copy, and refuses stale writes'
    assert.deepEqual(await backfillDailyShareEnglish(),{reportDate:report.reportDate,status:'cached'});
    assert.equal(requests,1);
   });
+  await t.test('explicit backfill repairs a saved legacy partial instead of treating it as complete cache',async()=>{
+   process.env.DEEPSEEK_API_KEY='test-key';
+   saveDailyReportToDb({...report,shareEnglish:{...english,overview:''}});
+   let calls=0;
+   globalThis.fetch=async()=>{calls++;return Response.json({choices:[{message:{content:JSON.stringify({fields:[{path:'overview',text:'Repaired overview'}]})}}]});};
+   assert.deepEqual(await backfillDailyShareEnglish(report.reportDate),{reportDate:report.reportDate,status:'generated'});
+   const saved=readDailyReportFromDb(report.reportDate)!;
+   assert.equal(saved.shareEnglish!.overview,'Repaired overview');assert.equal(saved.shareEnglish!.headline,'Daily');assert.equal(saved.headline,'日报');assert.equal(calls,1);
+  });
+  await t.test('backfill reports partial and preserves fragments when bounded repair remains incomplete',async()=>{
+   saveDailyReportToDb({...report,shareEnglish:{...english,overview:''}});
+   let calls=0;globalThis.fetch=async()=>{calls++;return Response.json({choices:[{message:{content:JSON.stringify({fields:[]})}}]});};
+   assert.deepEqual(await backfillDailyShareEnglish(report.reportDate),{reportDate:report.reportDate,status:'partial'});
+   assert.equal(readDailyReportFromDb(report.reportDate)?.shareEnglish?.headline,'Daily');assert.equal(calls,2);
+  });
   await t.test('a newer report published during translation remains intact',async()=>{
    saveDailyReportToDb(report);
    const newer={...report,generatedAt:'2026-11-13T01:10:00Z',headline:'更新日报'};

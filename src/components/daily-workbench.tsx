@@ -143,7 +143,7 @@ function DailyTopicCard({
           <span className={`signal daily-signal ${topic.signal}`}>{signalLabels[topic.signal]}</span>
         </div>
         <p>{topic.oneLine}</p>
-        <div onClick={event=>event.stopPropagation()}><RelatedDevelopments developments={(topic.relatedDevelopments??[]).map(stage=>({title:stage.title,summary:stage.aiAnalysis?.summary,links:stage.links.map(link=>({name:link.sourceName,url:link.url}))}))}/></div>
+        <div onClick={event=>event.stopPropagation()}><RelatedDevelopments developments={(topic.relatedDevelopments??[]).map(stage=>({title:stage.title,summary:stage.aiAnalysis?.detailedContent||stage.aiAnalysis?.summary||stage.sourceArticles?.map(article=>article.text).join('\n\n'),links:[...new Map([...stage.links,...(stage.sourceArticles??[])].map(link=>[link.url,{name:link.sourceName,url:link.url}])).values()]}))}/></div>
         <div className="topic-meta daily-topic-meta">
           <span>{sentimentLabel(topic.sentiment)}</span>
           <span>采样 {topic.sampleCount ?? topic.activeHours} 次</span>
@@ -172,7 +172,7 @@ function DailyTopicCard({
 
 function DailyTopicInsight({ topic }: { topic: DailyReportTopic }) {
   const analysis = topic.aiAnalysis;
-  const hasProse = Boolean(analysis && analysis.model !== "local-rules" && analysis.analysisState !== "unavailable" && analysis.summary.trim() && analysis.detailedContent.trim());
+  const hasProse = Boolean(analysis && analysis.model !== "local-rules" && analysis.analysisState !== "unavailable" && analysis.detailedContent.trim());
   const battle = analysisHasBattle(analysis) ? analysis!.battle : undefined;
   const hasPlatforms = hasProse && Boolean(analysis?.platformAnalyses.length);
 
@@ -196,7 +196,7 @@ function DailyTopicInsight({ topic }: { topic: DailyReportTopic }) {
 
       <section className="insight-block summary-core">
         <span className="card-label">Summary</span>
-        <p>{hasProse ? analysis!.summary : topic.oneLine}</p>
+        <p>{hasProse ? analysis!.summary || "摘要待补充，正文已保留。" : topic.oneLine}</p>
       </section>
 
       {battle ? <section className="versus-panel">
@@ -224,7 +224,7 @@ function DailyTopicInsight({ topic }: { topic: DailyReportTopic }) {
         {analysis!.outsiderContext ? <p>{analysis!.outsiderContext}</p> : null}
       </section> : <section className="insight-block"><span className="card-label">分析状态</span><p>{analysis ? "深入分析暂不可用。以下展示已取得的来源材料。" : "尚未生成深入分析。以下展示已取得的来源材料。"}</p></section>}
 
-      <AnalysisEvidence analysis={analysis}/>
+      <AnalysisEvidence analysis={analysis} articles={[...(topic.sourceArticles??[]),...(topic.research?.documents.filter(doc=>doc.purpose==='event').map(doc=>({sourceId:'reporting',sourceName:doc.publisher,title:doc.title,url:doc.url,text:doc.text}))??[])]}/>
 
       <AnalysisComments analysis={analysis} observations={topic.readerComments}/>
 

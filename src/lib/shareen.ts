@@ -40,13 +40,12 @@ export async function generateShareEn(report:WccatDailyReport,log?:GenerationLog
  const emit=(level:'info'|'warn',message:string)=>log?log(level,message):console[level]('[WcCAT] '+redactJobMessage(message));
  if(!report.topics.length){emit('info','ShareEn 没有日榜话题，已跳过');return undefined;}
  const cached=getValidShareEn(report);if(cached)return cached;
- const reportingPolicy=report.topics.some(topic=>topic.research)?'current-news-v1' as const:undefined;
- const draftOptions={layout:'editorial' as const,...(reportingPolicy?{reportingPolicy}:{})};
- const supportedTopicIds=shareEnSupportedTopicIds(report,!!reportingPolicy);
+ const draftOptions={layout:'editorial' as const};
+ const supportedTopicIds=shareEnSupportedTopicIds(report);
  if(!supportedTopicIds.length){emit('info','ShareEn 仅有标题，缺少可支持故事卡的事实材料，已跳过');return undefined;}
  const key=process.env.DEEPSEEK_API_KEY,model=process.env.DEEPSEEK_MODEL??'deepseek-flash';
  if(!key){emit('warn','未配置 DEEPSEEK_API_KEY，ShareEn 未生成');return undefined;}
- const source={reportDate:report.reportDate,editorial:{layout:'editorial',highlightCount:Math.min(3,supportedTopicIds.length),supportedTopicIds},topics:report.topics.slice(0,10).map(t=>({id:t.id,rank:t.rank,title:t.title,oneLine:t.oneLine,whyItMatters:t.whyItMatters,sources:t.sources,links:t.links,analysis:t.aiAnalysis,currentReporting:t.research?.documents.filter(doc=>doc.purpose==='event'),readerComments:t.readerComments,...(t.relatedDevelopments?.length?{relatedDevelopments:t.relatedDevelopments.map(stage=>({title:stage.title,summary:stage.aiAnalysis?.summary,detail:stage.aiAnalysis?.detailedContent,context:stage.aiAnalysis?.outsiderContext,links:stage.links}))}:{}),column:recommendTopic(shareEnEditorialSource(report,t.id),{commentLanguage:'en'}).column}))};
+ const source={reportDate:report.reportDate,editorial:{layout:'editorial',highlightCount:Math.min(3,supportedTopicIds.length),supportedTopicIds},topics:report.topics.slice(0,10).map(t=>({id:t.id,rank:t.rank,title:t.title,oneLine:t.oneLine,whyItMatters:t.whyItMatters,sources:t.sources,links:t.links,analysis:t.aiAnalysis,currentReporting:t.research?.documents.filter(doc=>doc.purpose==='event'),readerComments:t.readerComments,...(t.relatedDevelopments?.length?{relatedDevelopments:t.relatedDevelopments.map(stage=>({title:stage.title,summary:stage.aiAnalysis?.summary,detail:stage.aiAnalysis?.detailedContent,context:stage.aiAnalysis?.outsiderContext,currentReporting:stage.research?.documents.filter(doc=>doc.purpose==='event'),sourceArticles:stage.aiAnalysis?.sourceArticles,links:stage.links}))}:{}),column:recommendTopic(shareEnEditorialSource(report,t.id),{commentLanguage:'en'}).column}))};
  const system=newsroomPrompt('shareen');
  const request=async(messages:Array<{role:'system'|'user';content:string}>)=>{
   const response=await fetch('https://api.deepseek.com/chat/completions',{method:'POST',headers:{authorization:`Bearer ${key}`,'content-type':'application/json'},signal:AbortSignal.timeout(90000),body:JSON.stringify({model,response_format:{type:'json_object'},thinking:{type:'disabled'},temperature:0.4,max_tokens:6500,messages})}).catch(()=>{throw new Error('DeepSeek ShareEn request failed');});

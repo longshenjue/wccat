@@ -81,6 +81,24 @@ test('daily admin jobs overwrite populated reports, expose partial translation f
   assert.match(mixed.result.daily!.model,/local-template/);
   assert.match(readJobLogs(mixed.id).entries.map(entry=>entry.message).join('\n'),/wechatDraft|videoScript/);
 
+  globalThis.fetch=async(_url,options)=>{
+   const request=JSON.parse(String(options?.body));
+   if(request.max_tokens===12000){
+    const source=JSON.parse(request.messages[1].content);
+    if(source.fields)return new Response('',{status:503});
+    const payload=await translated(options).json();
+    const english=JSON.parse(payload.choices[0].message.content);english.overview='';
+    return Response.json({choices:[{message:{content:JSON.stringify(english)}}]});
+   }
+   if(request.max_tokens)return new Response('',{status:503});
+   return Response.json({choices:[{message:{content:JSON.stringify({headline:'完整标题',overview:'完整总览',wechatDraft:'完整稿件',videoScript:'完整口播'})}}]});
+  };
+  const incompleteEnglish=await runJob(seedJob());
+  assert.equal(db.readDailyReportFromDb('2025-11-13')?.shareEnglish?.headline,'English');
+  assert.equal(db.readDailyReportFromDb('2025-11-13')?.shareEnglish?.overview,'');
+  assert.equal(incompleteEnglish.result.daily?.englishReady,false,'usable partial translation does not claim complete English');
+  assert.equal(incompleteEnglish.status,'partial');
+
   db.getDb().prepare('delete from topic_analyses').run();
   globalThis.fetch=async(url,options)=>{
    if(!String(url).includes('api.deepseek.com'))return new Response('',{status:404});

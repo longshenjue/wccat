@@ -6,7 +6,7 @@ import {recommendTopic,eligibleColumns} from './topic-sharing/recommendation';
 import {columnForLanguage} from './topic-sharing/columns';
 import type {TopicShareSource} from './topic-sharing/types';
 import {shareEnOverviewAltText} from './shareen-overview';
-import {relatedDevelopmentText,dailyStoryLinks,supportsDailyStoryHighlight} from './daily-story-selection';
+import {relatedDevelopmentText,dailyStoryLinks,supportsDailyStoryHighlight,dailyStoryEvidence} from './daily-story-selection';
 
 type Fields=Record<string,unknown>;
 export type ShareEnDraftState={layout?:'editorial';reportingPolicy?:'current-news-v1';topics:Record<string,Fields>;highlightIds:unknown;posts:unknown;selectedPostId:unknown;top3:unknown};
@@ -22,14 +22,15 @@ const originalTopics=(report:WccatDailyReport)=>report.topics.slice(0,10);
 export function shareEnEditorialSource(report:WccatDailyReport,topicId:string):TopicShareSource {
  const topic=originalTopics(report).find(t=>t.id===topicId);
  if(!topic)throw new Error('Unknown editorial topic identity');
- return {ref:{kind:'daily',date:report.reportDate,topicId},sourceKey:topicId,fingerprint:'',date:report.reportDate,observedAt:report.generatedAt,topicId,title:topic.title,summary:topic.oneLine,detail:[topic.aiAnalysis?.detailedContent,relatedDevelopmentText(topic)].filter(Boolean).join('\n\n'),context:topic.aiAnalysis?.outsiderContext??topic.whyItMatters,categories:topic.categories,rank:topic.rank,signal:topic.signal,links:dailyStoryLinks(topic),analysis:topic.aiAnalysis,readerComments:topic.readerComments,research:topic.research};
+ return {ref:{kind:'daily',date:report.reportDate,topicId},sourceKey:topicId,fingerprint:'',date:report.reportDate,observedAt:report.generatedAt,topicId,title:topic.title,summary:topic.oneLine,detail:[...new Set([...(dailyStoryEvidence(topic).find(stage=>stage.topic.id===topic.id)?.texts??[]),relatedDevelopmentText(topic)].filter(Boolean))].join('\n\n'),context:topic.aiAnalysis?.outsiderContext??topic.whyItMatters,categories:topic.categories,rank:topic.rank,signal:topic.signal,links:dailyStoryLinks(topic),analysis:topic.aiAnalysis,readerComments:topic.readerComments,research:topic.research};
 }
 /** A ranking headline alone cannot support an explanatory story card. */
 export function shareEnSupportedTopicIds(report:WccatDailyReport,currentReporting=false):string[] {
  return originalTopics(report).filter(topic=>supportsDailyStoryHighlight(topic,currentReporting)).map(topic=>topic.id);
 }
-export function validShareEnHighlightIds(ids:unknown,report:WccatDailyReport,editorial=false,policy?:ShareEnCopy['reportingPolicy']):ids is string[] {
- const allowed=editorial?shareEnSupportedTopicIds(report,policy==='current-news-v1'):originalTopics(report).map(t=>t.id);
+/** Legacy reporting-policy metadata never imposes a prerequisite on unrelated stories. */
+export function validShareEnHighlightIds(ids:unknown,report:WccatDailyReport,editorial=false,_policy?:ShareEnCopy['reportingPolicy']):ids is string[] {
+ const allowed=editorial?shareEnSupportedTopicIds(report):originalTopics(report).map(t=>t.id);
  const target=editorial?Math.min(3,allowed.length):2;
  return Array.isArray(ids)&&target>0&&ids.length>=target&&ids.length<=(editorial?target:3)&&new Set(ids).size===ids.length&&ids.every(id=>typeof id==='string'&&allowed.includes(id));
 }
@@ -79,7 +80,7 @@ export function shareEnRepairs(state:ShareEnDraftState,report:WccatDailyReport):
  for(const topic of expected)if(!isEnglish(state.topics[topic.id]?.title))repairs.push({topicId:topic.id,field:'title',required:true,reason:'Missing or non-English title'});
  const ids=state.highlightIds;
  if(!validShareEnHighlightIds(ids,report,state.layout==='editorial',state.reportingPolicy)){
-  repairs.push({field:'highlightIds',required:true,reason:state.layout==='editorial'?`Choose exactly ${Math.min(3,shareEnSupportedTopicIds(report,state.reportingPolicy==='current-news-v1').length)} supported original topic IDs, with hook, whatHappened and whyItMatters for each choice; never pad headline-only material`:'Choose 2–3 distinct original topic IDs, with hook, whatHappened and whyItMatters for each choice'});
+  repairs.push({field:'highlightIds',required:true,reason:state.layout==='editorial'?`Choose exactly ${Math.min(3,shareEnSupportedTopicIds(report).length)} supported original topic IDs, with hook, whatHappened and whyItMatters for each choice; never pad headline-only material`:'Choose 2–3 distinct original topic IDs, with hook, whatHappened and whyItMatters for each choice'});
  }else for(const id of ids as string[]){
   for(const [field,budget] of [['hook',14],['whatHappened',40],['whyItMatters',30]] as const){
    const value=state.topics[id]?.[field];

@@ -65,8 +65,8 @@ export async function prepareTopicShareAssets(source:TopicShareSource,options:Op
    }
   }catch{warnings.push('评论采集未完成，已有真实评论继续保留。');}
  }
- if(!photo)warnings.push('未取得可用新闻图片，尚未满足单话题发布要求。');
- if(!readerComments.length&&!commentExamples?.red&&!commentExamples?.blue)warnings.push('未取得真实网友评论，尚未满足单话题发布要求。');
+ if(!photo)warnings.push('未取得可用新闻图片，发布与下载使用已保存的实际内容。');
+ if(!readerComments.length&&!commentExamples?.red&&!commentExamples?.blue)warnings.push('未取得真实网友评论，发布与下载不附加评论。');
  return withTopicShareAssets(source,{photo,readerComments,assetWarnings:warnings,analysis,commentExamples});
 }
 

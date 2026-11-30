@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import type { WccatDailyReport } from '@/lib/daily-report';
 import type { ShareEnBattle, ShareEnCopy, SharingFormat } from '@/lib/shareen-types';
-import { getDailyShareCopy, type ShareLanguage } from '@/lib/daily-share-copy';
+import { getDailyShareCopy, getDailyShareTranslationState, type ShareLanguage } from '@/lib/daily-share-copy';
 import { downloadBlob, fitShareEnCard, nextPaint, shareEnTextFiles, bilingualDailyTextFiles, dailyCardFilename, waitForPosterImages, inlinePosterImages } from '@/lib/share-export';
 import { reconcileSharingDraft, updateShareEnTop3, type SharingDraft } from '@/lib/client-share-draft';
 import {buildChineseDailyCards} from '@/lib/daily-bilingual-cards';
@@ -92,6 +92,7 @@ export function AdminSharingPanel({date,revision,disabled,onDateChange,onGenerat
  const publicationKey=useMemo(()=>JSON.stringify([date,activeDraft?.expectedRevision,copy]),[date,activeDraft?.expectedRevision,copy]);
  const publication=prepared?.key===publicationKey?prepared.value:undefined;
  const hasComments=(language:ShareLanguage)=>Boolean(report&&copy&&copy.highlights.some((_,index)=>shareEnCommentRows(report,copy,index+1,language).length>0));
+ const englishState=report?getDailyShareTranslationState(report):'missing';
  let longCopy;
  try {longCopy=report&&tab!=='shareen'?getDailyShareCopy(report,tab):undefined;} catch {longCopy=undefined;}
 
@@ -248,13 +249,14 @@ export function AdminSharingPanel({date,revision,disabled,onDateChange,onGenerat
   {report?<>
    {report.storySelection?.mode==='fallback'?<p className="data-warning" role="status">本期主线归组未完成，当前保留原热榜。请检查是否有多个条目围绕同一件事；此提示不影响编辑或下载。</p>:null}
    {!report.storySelection&&report.topics.length>1?<p className="data-muted">此历史稿尚未应用新闻主线归组。若要调整重复选题，请重新生成日报；仅重新下载或重生成分享不会更新原榜。</p>:null}
-   <div className="admin-sharing-status"><span className="data-badge ready">中文已就绪</span><span className={`data-badge ${report.shareEnglish?'ready':'partial'}`}>English {report.shareEnglish?'已就绪':'待生成'}</span><span className={`data-badge ${report.shareEn?'ready':'partial'}`}>ShareEn {report.shareEn?'文案已保存':'待生成'}</span></div>
+   <div className="admin-sharing-status"><span className="data-badge ready">中文已就绪</span><span className={`data-badge ${englishState==='ready'?'ready':'partial'}`}>English {englishState==='ready'?'已就绪':englishState==='partial'?'部分已保存':'待生成'}</span><span className={`data-badge ${report.shareEn?'ready':'partial'}`}>ShareEn {report.shareEn?'文案已保存':'待生成'}</span></div>
    <div className="admin-sharing-actions"><SharingGenerationButton busy={busy} dirty={dirty} onClick={()=>generate('all',false)}>补齐 English / ShareEn</SharingGenerationButton>{report.shareEnglish||report.shareEn?<SharingGenerationButton busy={busy} dirty={dirty} onClick={()=>generate('all',true)}>重新生成 English + ShareEn · AI</SharingGenerationButton>:null}</div>
    <div className="admin-sharing-tabs" role="tablist" aria-label="分享格式">{([['shareen','中英双语 · 多图'],['zh','中文长图 · 旧版'],['en','English 长图 · 旧版']] as const).map(([id,label])=><button type="button" key={id} role="tab" id={`sharing-tab-${id}`} aria-selected={tab===id} aria-controls="sharing-format-content" disabled={Boolean(exporting)||preparingExport} onClick={()=>{setTab(id);setMessage('');}}>{label}</button>)}</div>
    <div className="admin-sharing-workspace" id="sharing-format-content" role="tabpanel" aria-labelledby={`sharing-tab-${tab}`}>
     {tab!=='shareen'?<>
      {tab==='zh'?<p className="data-muted">中文长图使用已保存日报，每次下载即时渲染。<Link href={'/admin?tab=daily&dDate='+encodeURIComponent(date)}>修改内容或重新生成中文日报 →</Link></p>:null}
      <div className="admin-sharing-actions">{tab==='en'?<SharingGenerationButton busy={busy} dirty={dirty} onClick={()=>generate('english',Boolean(report.shareEnglish))}>{report.shareEnglish?'重新生成 English · AI':'生成 English · AI'}</SharingGenerationButton>:null}<button type="button" disabled={busy||!longCopy} onClick={()=>download({kind:'long',language:tab})}>{exporting?'正在导出…':'↓ 下载长图 PNG'}</button></div>
+     {tab==='en'&&longCopy?.translationWarnings?.length?<p className="data-warning" role="status">英文稿有 {longCopy.translationWarnings.length} 处待补译或术语待核对；已完成内容可以预览和下载。</p>:null}
      {longCopy?<div className="admin-long-preview"><ScaledPoster width={1600}><DailySharePoster report={report} copy={longCopy} language={tab}/></ScaledPoster></div>:<p className="admin-sharing-empty">English 尚未生成，点击生成按钮后等待后台任务完成。</p>}
     </>:<>
      <div className="admin-sharing-actions"><SharingGenerationButton busy={busy} dirty={dirty} onClick={()=>generate('shareen',Boolean(report.shareEn))}>{report.shareEn?'重新生成 ShareEn · AI':'生成 ShareEn · AI'}</SharingGenerationButton><SharingGenerationButton busy={busy} dirty={dirty} disabled={!copy} onClick={()=>generate('images',false)}>补齐配图</SharingGenerationButton><button type="button" className="data-primary" disabled={busy||!copy} onClick={()=>download({kind:'shareen'})}>{exporting?'正在导出…':'↓ 下载中英双语 ZIP'}</button></div>

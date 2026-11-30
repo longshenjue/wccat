@@ -70,3 +70,21 @@ test('legacy successful AI analyses keep their actual prose and validated battle
  assert.match(html,/AI 观点解读，非民意统计/);
  assert.doesNotMatch(html,/深入分析暂不可用|尚未生成深入分析/);
 });
+test('a missing summary cannot hide the saved body in hourly or daily insights',()=>{
+ const analysis:TopicAnalysis={...report('2026-11-30').topics[0].aiAnalysis!,summary:'',analysisState:'partial'};
+ const data=report('2026-11-30');data.topics[0].aiAnalysis=analysis;
+ for(const html of [insight(hourly(analysis)),insight(renderToStaticMarkup(createElement(DailyWorkbench,{report:data})))]) {
+  assert.match(html,/完整分析/);
+  assert.doesNotMatch(html,/深入分析暂不可用/);
+ }
+});
+test('daily acquired reporting displays independently when no AI analysis exists',()=>{
+ const data=report('2026-11-30');delete data.topics[0].aiAnalysis;
+ data.topics[0].research={policy:'news-research-v1',checkedAt:data.generatedAt,status:'ready',questions:[],queries:[],warnings:[],documents:[
+  {id:'event',title:'具体事件原文',url:'https://www.news.cn/article/current',publisher:'原文媒体',text:'已经核实的原文正文，不依赖 AI 解读。',retrievedAt:data.generatedAt,purpose:'event'},
+  {id:'old',title:'背景资料',url:'https://www.news.cn/article/old',publisher:'原文媒体',text:'旧背景不能冒充当前事件正文。',retrievedAt:data.generatedAt,purpose:'background'}
+ ]};
+ const html=insight(renderToStaticMarkup(createElement(DailyWorkbench,{report:data})));
+ assert.match(html,/已经核实的原文正文/);assert.match(html,/href="https:\/\/www.news.cn\/article\/current"/);
+ assert.doesNotMatch(html,/旧背景不能冒充/);
+});

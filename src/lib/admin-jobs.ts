@@ -15,13 +15,14 @@ import {processAlive,processStamp} from './maintenance';
 import {requireDailyGenerationData} from './admin-daily';
 import {parseDailyReportDate} from './daily-window';
 import {generateDailyReport} from './daily-report';
+import {getDailyShareTranslationState} from './daily-share-copy';
 import {appendJobLog,redactJobMessage} from './admin-job-logs';
 import {shareEnImagesReady} from './shareen-image-state';
 import type {SharingFormat} from './shareen-types';
 import {generateSharing,validateSharingTopic} from './sharing';
 import {generateSavedTopicShare,loadTopicShareSource,readTopicShare,parseTopicShareRef} from './topic-sharing/service';
 import {topicShareReadiness} from './topic-sharing/readiness';
-import {eligibleColumns} from './topic-sharing/recommendation';
+import {EDITORIAL_COLUMNS} from './topic-sharing/columns';
 import type {TopicShareRef,EditorialColumn} from './topic-sharing/types';
 
 export type JobInput={kind:'preview'|'export'|'cleanup'|'prepare'|'reclaim'|'daily'|'sharing'|'topic-sharing';topicRef?:TopicShareRef;column?:EditorialColumn;expectedRevision?:string;expectedSourceFingerprint?:string;reportDate?:string;topicId?:string;shareFormat?:SharingFormat;force?:boolean;range?:DateRange;mode?:ExportMode;previewId?:string;exportJobId?:string;ackDownloaded?:boolean;discardHourly?:boolean;ackMissingReports?:boolean};
@@ -72,7 +73,7 @@ export function createJob(input:JobInput):AdminJob{
  if(input.kind==='topic-sharing'){
   const source=loadTopicShareSource(parseTopicShareRef(input.topicRef)),current=readTopicShare(source.sourceKey);
   if(input.expectedSourceFingerprint!==undefined&&input.expectedSourceFingerprint!==source.fingerprint)throw new Error('来源内容已更新，请重新载入。');
-  if(input.column!==undefined&&!eligibleColumns(source).includes(input.column))throw new Error('该栏目需要可核实的评论与译文。');
+  if(input.column!==undefined&&!EDITORIAL_COLUMNS.some(column=>column.id===input.column))throw new Error('未知的分享栏目。');
   if(input.force!==undefined&&typeof input.force!=='boolean')throw new Error('强制生成参数无效。');
   if(input.expectedRevision!==undefined&&input.expectedRevision!==(current?.revision??'none'))throw new Error('分享版本已更新，请重新载入。');
   input={kind:'topic-sharing',topicRef:source.ref,column:input.column,force:input.force===true,expectedRevision:current?.revision??'none',expectedSourceFingerprint:source.fingerprint};
@@ -157,7 +158,7 @@ export async function runJob(id:string){
    const record=await generateSavedTopicShare(input.topicRef!,{column:input.column,force:input.force,expectedRevision:input.expectedRevision,expectedSourceFingerprint:input.expectedSourceFingerprint,log});
    result={topicSharing:{id:record.id,title:record.source.title,column:record.copy.column,model:record.copy.model}};
    const readiness=topicShareReadiness(record);
-   if(!readiness.ready){status='partial';log('warn',readiness.message);}else log('info','双语分享稿、配图和真实评论已保存，可预览、编辑与下载');
+   if(readiness.missing.length)log('warn',readiness.message);else log('info','双语分享稿已保存，可预览、编辑与下载');
   }else if(input.kind==='daily'){
    let warnings=0;
    const log=(level:'info'|'warn'|'error',text:string)=>{
@@ -171,8 +172,9 @@ export async function runJob(id:string){
    const report=await generateDailyReport(parseDailyReportDate(input.reportDate),{requireData:true,log});
    const analysisModel=report.topics[0]?.aiAnalysis?.model??'none';
    const imagesReady=shareEnImagesReady(report);
-   result={daily:{reportDate:report.reportDate,topicCount:report.topics.length,model:report.model,analysisModel,englishReady:Boolean(report.shareEnglish),shareEnReady:Boolean(report.shareEn),imagesReady,warnings}};
-   if(!report.shareEnglish||(report.topics.length>=2&&(!report.shareEn||!imagesReady))||report.model.includes('local-template')||analysisModel==='none'||analysisModel==='local-rules')status='partial';
+   const englishReady=getDailyShareTranslationState(report)==='ready';
+   result={daily:{reportDate:report.reportDate,topicCount:report.topics.length,model:report.model,analysisModel,englishReady,shareEnReady:Boolean(report.shareEn),imagesReady,warnings}};
+   if(!englishReady||(report.topics.length>=2&&(!report.shareEn||!imagesReady))||report.model.includes('local-template')||analysisModel==='none'||analysisModel==='local-rules')status='partial';
   }else if(input.kind==='sharing'){
    let warnings=0;
    const log=(level:'info'|'warn'|'error',text:string)=>{

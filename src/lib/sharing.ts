@@ -1,6 +1,6 @@
 import {readDailyReportFromDb,writeGeneration} from './db';
 import type {GenerationLog,WccatDailyReport} from './daily-report';
-import {getDailyShareCopy} from './daily-share-copy';
+import {getDailyShareTranslationState} from './daily-share-copy';
 import {translateDailyShare} from './daily-share-translation';
 import {generateShareEn,getValidShareEn,shareEnRevision,sourceFingerprint,validateShareEn} from './shareen';
 import {saveSharingFields} from './shareen-persistence';
@@ -8,7 +8,7 @@ import {prepareShareEnImages} from './shareen-images';
 import {restoreImageAssets,restoreGeneratedImages} from './shareen-image-state';
 import type {ShareEnCopy,SharingFormat} from './shareen-types';
 
-function englishReady(report:WccatDailyReport){try{getDailyShareCopy(report,'en');return true;}catch{return false;}}
+function englishReady(report:WccatDailyReport){return getDailyShareTranslationState(report)==='ready';}
 function requireReport(reportDate:string){
  const report=readDailyReportFromDb(reportDate);
  if(!report)throw new Error(`Daily report not found: ${reportDate}`);

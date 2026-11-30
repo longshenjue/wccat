@@ -25,21 +25,29 @@ const translated: DailyShareCopy = {
 test('accepts a complete translation preserving topic and platform identity',()=>{
  assert.deepEqual(validateShareTranslation(translated,original),translated);
 });
-test('rejects truncated topic lists instead of silently omitting ranked topics',()=>{
- assert.throws(()=>validateShareTranslation({...translated,topics:[]},original));
+test('preserves good fields and restores empty identity-aligned rows for missing topics',()=>{
+ const result=validateShareTranslation({...translated,topics:[]},original);
+ assert.equal(result.headline,'Daily');
+ assert.deepEqual(result.topics,[{id:'topic-1',title:'',oneLine:'',whyItMatters:'',sources:['']}]);
+ assert.ok(result.translationWarnings?.some(w=>w.path==='topics[0].title'&&w.kind==='missing'));
 });
-test('rejects partial analysis and untranslated copy',()=>{
- assert.throws(()=>validateShareTranslation({...translated,analysis:{summary:'Only summary'}},original));
- assert.throws(()=>validateShareTranslation(original,original));
+test('keeps partial analysis and untranslated terms as advisory copy',()=>{
+ const result=validateShareTranslation({...translated,analysis:{summary:'Only summary'}},original);
+ assert.equal(result.analysis!.summary,'Only summary');
+ assert.equal(result.analysis!.detailedContent,'');
+ assert.equal(result.analysis!.platformAnalyses[0].sourceId,'weibo');
+ const mixed=validateShareTranslation({...translated,headline:'Daily 微博'},original);
+ assert.equal(mixed.headline,'Daily 微博');
+ assert.deepEqual(mixed.translationWarnings,[{path:'headline',kind:'untranslated'}]);
 });
-test('rejects reordered or changed identities and empty translations',()=>{
+test('rejects changed identities and leaves empty translations explicitly missing',()=>{
  const bad=structuredClone(translated);
  bad.topics[0].id='wrong';
  assert.throws(()=>validateShareTranslation(bad,original));
  const platform=structuredClone(translated);
  platform.analysis!.platformAnalyses[0].sourceId='wrong';
  assert.throws(()=>validateShareTranslation(platform,original));
- assert.throws(()=>validateShareTranslation({...translated,headline:'  '},original));
+ assert.equal(validateShareTranslation({...translated,headline:'  '},original).headline,'');
 });
 
 test('rejects changed numbers and accepts equivalent localized dates and magnitudes',()=>{
@@ -141,5 +149,15 @@ test('accepts explicit single-date years with compact comma spacing',()=>{
  const source={headline:'日期2026年12月19日',overview:'',topics:[]};
  for(const headline of ['Date December 19,2026','Date 19 December,2026']){
   assert.deepEqual(validateShareTranslation({headline,overview:'',topics:[]},source),{headline,overview:'',topics:[]});
+ }
+});
+
+test('maps short identity lists safely and rejects unknown, duplicate or reordered rows',()=>{
+ const source={...original,topics:[original.topics[0],{...original.topics[0],id:'topic-2'}]};
+ const second={...translated.topics[0],id:'topic-2',title:'Second topic'};
+ const result=validateShareTranslation({...translated,topics:[second]},source);
+ assert.equal(result.topics[0].title,'');assert.equal(result.topics[1].title,'Second topic');
+ for(const topics of [[second,translated.topics[0]],[second,second],[{...second,id:'unknown'}],[{title:'No identity'}]]){
+  assert.throws(()=>validateShareTranslation({...translated,topics},source),/identity/i);
  }
 });

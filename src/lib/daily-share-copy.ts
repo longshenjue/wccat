@@ -12,6 +12,8 @@ export type DailyShareCopy = {
   overview: string;
   topics: Array<Pick<DailyReportTopic, 'id' | 'title' | 'oneLine' | 'whyItMatters' | 'sources'>>;
   analysis?: ShareAnalysisCopy;
+  /** Advisory diagnostics: missing text stays empty; untranslated terms stay visible. */
+  translationWarnings?: TranslationWarning[];
 };
 
 export function buildDailyShareCopy(report: WccatDailyReport): DailyShareCopy {
@@ -36,26 +38,34 @@ export function buildDailyShareCopy(report: WccatDailyReport): DailyShareCopy {
   };
 }
 
+export type TranslationWarning = {path:string;kind:'missing'|'untranslated'};
+
+export function isDailyShareTranslationComplete(copy:DailyShareCopy):boolean {
+  return !copy.translationWarnings?.length;
+}
+
 export type NumericalWarning = {path:string;source:string;translated:string};
 export type TranslationValidationOptions = {
   /** Production favors a usable translation; strict comparison remains available for diagnostics. */
   numerical?:'warn'|'strict';
   onNumericalWarning?:(warning:NumericalWarning)=>void;
+  onTranslationWarning?:(warning:TranslationWarning)=>void;
 };
 
 export function validateShareTranslation(value: unknown, original: DailyShareCopy, options:TranslationValidationOptions = {}): DailyShareCopy {
   const warnings:NumericalWarning[]=[];
-  function validate(candidate: unknown, source: unknown, key = '', path = ''): unknown {
+  const translationWarnings:TranslationWarning[]=[];
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Missing translation object');
+  function validate(candidate: unknown, source: unknown, key = '', path = '', absent = false): unknown {
     if (typeof source === 'string') {
-      if (typeof candidate !== 'string') throw new Error(`Missing translation: ${path}`);
       if (key === 'id' || key === 'sourceId') {
-        if (candidate !== source) throw new Error(`Changed identity: ${path}`);
+        if (!absent && candidate !== source) throw new Error(`Changed identity: ${path}`);
         return source;
       }
-      const text = candidate.trim();
-      if ((source.trim() && !text) || /\p{Script=Han}/u.test(text)) {
-        throw new Error(`Incomplete English translation: ${path}`);
-      }
+      const text = typeof candidate === 'string' ? candidate.trim() : '';
+      if (source.trim() && !text) translationWarnings.push({path,kind:'missing'});
+      if (/\p{Script=Han}/u.test(text)) translationWarnings.push({path,kind:'untranslated'});
+      if (!text) return text;
       try {
         const sourceFacts = numericalFacts(source);
         const translatedFacts = numericalFacts(text);
@@ -70,25 +80,53 @@ export function validateShareTranslation(value: unknown, original: DailyShareCop
       return text;
     }
     if (Array.isArray(source)) {
-      if (!Array.isArray(candidate) || candidate.length !== source.length) throw new Error(`Incomplete list: ${path}`);
-      return source.map((item, index) => validate(candidate[index], item, key, `${path}[${index}]`));
+      const rows = Array.isArray(candidate) ? candidate : [];
+      const identityKey = source[0] && typeof source[0] === 'object'
+        ? ('id' in source[0] ? 'id' : 'sourceId' in source[0] ? 'sourceId' : undefined) : undefined;
+      if (identityKey) {
+        // Locate each row by identity before restoring source order. Never assign a
+        // short, unknown or reordered model row to a topic merely by its index.
+        const positions = new Map(source.map((row,index)=>[row[identityKey],index]));
+        const matched = new Map<number,unknown>();
+        let previous = -1;
+        for (const row of rows) {
+          const id = row && typeof row === 'object' ? (row as Record<string,unknown>)[identityKey] : undefined;
+          const index = positions.get(id);
+          if (index === undefined || index <= previous) throw new Error(`Changed identity or order: ${path}`);
+          matched.set(index,row);
+          previous=index;
+        }
+        return source.map((item,index)=>validate(matched.get(index),item,key,`${path}[${index}]`,!matched.has(index)));
+      }
+      return source.map((item,index)=>validate(rows[index],item,key,`${path}[${index}]`,index>=rows.length));
     }
     if (source && typeof source === 'object') {
-      if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) throw new Error(`Missing object: ${path}`);
-      const record = candidate as Record<string, unknown>;
-      return Object.fromEntries(Object.entries(source).filter(([, item]) => item !== undefined)
-        .map(([field, item]) => [field, validate(record[field], item, field, path ? `${path}.${field}` : field)]));
+      const record = candidate && typeof candidate === 'object' && !Array.isArray(candidate) ? candidate as Record<string,unknown> : {};
+      const missing = absent || candidate === undefined || candidate === null;
+      return Object.fromEntries(Object.entries(source).filter(([field,item])=>field!=='translationWarnings'&&item!==undefined)
+        .map(([field,item])=>[field,validate(record[field],item,field,path?`${path}.${field}`:field,missing)]));
     }
     return source;
   }
   const result=validate(value, original) as DailyShareCopy;
-  // Emit only after structural validation succeeds: a rejected draft was never accepted.
+  if(translationWarnings.length)result.translationWarnings=translationWarnings;
+  // A rejected identity draft never reaches the advisory callbacks.
   for(const warning of warnings)options.onNumericalWarning?.(warning);
+  for(const warning of translationWarnings)options.onTranslationWarning?.(warning);
   return result;
 }
 
-export function getDailyShareCopy(report: WccatDailyReport, language: ShareLanguage): DailyShareCopy {
+export function getDailyShareCopy(report: WccatDailyReport, language: ShareLanguage, options:TranslationValidationOptions = {}): DailyShareCopy {
   if (language === 'zh') return buildDailyShareCopy(report);
   if (!report.shareEnglish) throw new Error('英文版尚未生成，请稍后再试。');
-  return validateShareTranslation(report.shareEnglish, buildDailyShareCopy(report));
+  return validateShareTranslation(report.shareEnglish, buildDailyShareCopy(report),options);
+}
+
+/** Normalize legacy saved copy before advertising completion; diagnostics need not be persisted. */
+export function getDailyShareTranslationState(report:WccatDailyReport):'missing'|'partial'|'ready' {
+  try {
+    return isDailyShareTranslationComplete(getDailyShareCopy(report,'en'))?'ready':'partial';
+  } catch {
+    return 'missing';
+  }
 }

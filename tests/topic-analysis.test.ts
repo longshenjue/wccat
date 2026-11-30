@@ -105,6 +105,15 @@ test('core-field correction names the actual rejected field',async t=>{
  assert.match(traces[0].error??'',/detailedContent/);
  assert.match(JSON.stringify(traces[1].request),/detailedContent/);
 });
+test('usable body survives a missing summary without an extra model request',async t=>{
+ const calls=setup(t,[JSON.stringify({...analysis,summary:''})]);
+ const result=await analyzeTopicWithDeepSeek(topic);
+ assert.equal(calls(),1);
+ assert.equal(result.detailedContent,analysis.detailedContent);
+ assert.equal(result.summary,'');
+ assert.equal(result.analysisState,'partial');
+ assert.match(result.validationWarnings?.join(' ')??'',/summary/);
+});
 test('fallback has no made-up prose, platform confidence or attitude proportions',()=>{
  const result=buildFallbackTopicAnalysis(topic);
  assert.equal(result.analysisState,'unavailable');

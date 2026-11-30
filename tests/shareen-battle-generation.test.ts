@@ -37,3 +37,38 @@ test('ShareEn creates compact emotional opposition in the same bounded generatio
   });
  }finally{globalThis.fetch=oldFetch;if(oldKey===undefined)delete process.env.DEEPSEEK_API_KEY;else process.env.DEEPSEEK_API_KEY=oldKey;}
 });
+
+test('one researched topic cannot exclude the other independently supported stories',async()=>{
+ const source=fixture('2026-11-30');
+ source.topics=Array.from({length:3},(_,i)=>({...structuredClone(source.topics[0]),id:`supported-${i}`,rank:i+1}));
+ for(const topic of source.topics)topic.aiAnalysis!.battleAvailable=false;
+ source.topics[0].research={policy:'news-research-v1',checkedAt:source.generatedAt,status:'unavailable',questions:[],queries:[],warnings:[],documents:[]};
+ const previousFetch=globalThis.fetch,previousKey=process.env.DEEPSEEK_API_KEY;process.env.DEEPSEEK_API_KEY='offline-test';
+ try{
+  let calls=0;
+  globalThis.fetch=async(_url,init)=>{
+   calls++;const payload=JSON.parse(String(init?.body)),input=JSON.parse(payload.messages[1].content);
+   assert.deepEqual(input.editorial.supportedTopicIds,source.topics.map(t=>t.id));
+   return Response.json({choices:[{message:{content:JSON.stringify({topics:Object.fromEntries(source.topics.map(t=>[t.id,{title:'Supported story',hook:'A concrete event',whatHappened:'The source documents the actual development.',whyItMatters:'Readers can follow the documented changes.',battle:null}])),highlightIds:source.topics.map(t=>t.id)})}}]});
+  };
+  const result=await generateShareEn(source);
+  assert.ok(result);assert.equal(result.highlights.length,3);assert.equal(calls,1);
+ }finally{globalThis.fetch=previousFetch;if(previousKey===undefined)delete process.env.DEEPSEEK_API_KEY;else process.env.DEEPSEEK_API_KEY=previousKey;}
+});
+
+test('a research-only related development reaches the actual English generation payload',async()=>{
+ const source=fixture('2026-11-30'),lead=source.topics[0],stage=structuredClone(lead);
+ delete lead.aiAnalysis;lead.oneLine=lead.title;lead.whyItMatters='';
+ stage.id='related-event';stage.title='后续安置安排';delete stage.aiAnalysis;stage.oneLine=stage.title;stage.whyItMatters='';
+ stage.research={policy:'news-research-v1',checkedAt:source.generatedAt,status:'ready',questions:[],queries:[],warnings:[],documents:[{id:'r-stage',title:'安置通报',publisher:'报道媒体',url:'https://www.news.cn/article/shelter',text:'十二名居民已完成转移，后续安置工作正在进行。',retrievedAt:source.generatedAt,purpose:'event'}]};
+ lead.relatedDevelopments=[stage];
+ const previousFetch=globalThis.fetch,previousKey=process.env.DEEPSEEK_API_KEY;process.env.DEEPSEEK_API_KEY='offline-stage';
+ try{
+  let observed='';globalThis.fetch=async(_url,init)=>{
+   const request=JSON.parse(String(init?.body));observed=JSON.stringify(JSON.parse(request.messages[1].content));
+   return Response.json({choices:[{message:{content:JSON.stringify({topics:{[lead.id]:{title:'Relocation update',hook:'Residents moved safely',whatHappened:'Twelve residents have been relocated and shelter arrangements continue.',whyItMatters:'Families can follow the shelter arrangements.',battle:null}},highlightIds:[lead.id]})}}]});
+  };
+  assert.ok(await generateShareEn(source));
+  assert.match(observed,/十二名居民已完成转移/);assert.match(observed,/news.cn\/article\/shelter/);
+ }finally{globalThis.fetch=previousFetch;if(previousKey===undefined)delete process.env.DEEPSEEK_API_KEY;else process.env.DEEPSEEK_API_KEY=previousKey;}
+});

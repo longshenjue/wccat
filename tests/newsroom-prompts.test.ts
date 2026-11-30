@@ -14,10 +14,12 @@ test('news tasks share one short reporting policy without teaching public eviden
  assert.match(prompts.newsroomPrompt('shareen'),/every.*original.*title/i);
 });
 
-test('public diagnostic prose is removed from generated fields without deleting real uncertainty or human edits',async()=>{
- const {cleanGeneratedNewsText}=await import('../src/lib/newsroom/prose').catch(error=>assert.fail(`Generated prose boundary is missing: ${error.message}`));
- assert.equal(cleanGeneratedNewsText('A股“史诗级暴涨”上热搜，但缺具体数据佐证。'),'');
- assert.equal(cleanGeneratedNewsText('11月27日，沪指午后拉升。现有材料没有给出涨幅。监管部门宣布完善稳市机制。'),'11月27日，沪指午后拉升。监管部门宣布完善稳市机制。');
- assert.equal(cleanGeneratedNewsText('据官方介绍，实验室结果仍待公布。'),'据官方介绍，实验室结果仍待公布。');
- assert.equal(cleanGeneratedNewsText('Saved material does not provide a date. The regulator announced a new measure.'),'The regulator announced a new measure.');
+test('generated prose remains intact when editorial diagnostics flag an evidence limitation',async()=>{
+ const {cleanGeneratedNewsText,cleanGeneratedNewsValue,hasNewsroomDiagnostics}=await import('../src/lib/newsroom/prose');
+ for(const text of ['现有证据不足以支持对当事人的指控。','A股“史诗级暴涨”上热搜，但缺具体数据佐证。','11月27日，沪指午后拉升。现有材料没有给出涨幅。监管部门宣布完善稳市机制。','Saved material does not provide a date. The regulator announced a new measure.']) {
+  assert.equal(hasNewsroomDiagnostics(text),true);
+  assert.equal(cleanGeneratedNewsText(text),text);
+  const copy={summary:text,article:{body:text},replies:[text]};
+  assert.deepEqual(cleanGeneratedNewsValue(copy),copy);
+ }
 });

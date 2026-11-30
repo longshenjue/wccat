@@ -17,15 +17,15 @@ test('generic English stocks vocabulary cannot qualify Brazil as the China event
  const result=await researchTopicShare(source,{plan:async()=>({questions:[],anchors:['Shanghai Composite'],queries:[{query:'China stocks rally',purpose:'event',language:'en'}]}),search:async query=>query.language==='en'?[{title:'Brazil stocks fall after budget vote',snippet:'Brazil stocks fall',url:'https://news.qq.com/rain/a/20261127A0000100',publishedAt:'2026-11-27'}]:[],read:async url=>({url,contentType:'text/html',text:'<title>Brazil stocks fall after budget vote</title><meta property="article:published_time" content="2026-11-27"><article>'+('Brazil stocks fell after a budget vote. ').repeat(20)+'</article>'})});
  assert.equal(result.research?.documents.length,0);assert.equal(result.research?.threadCandidates?.length,0);
 });
-test('new daily writer, repair and validation use the same current-reporting eligibility while legacy remains readable',async()=>{
+test('current-reporting metadata cannot exclude other independently supported stories during repair or validation',async()=>{
  const {shareEnSupportedTopicIds,validShareEnHighlightIds,shareEnRepairs}=await import('../src/lib/shareen-draft');
  const daily=report('2026-11-27');daily.topics=Array.from({length:4},(_,i)=>({...structuredClone(daily.topics[0]),id:'story-'+i,rank:i+1}));
  daily.topics[0].research={policy:'news-research-v1',checkedAt:'2026-11-27T09:00:00Z',status:'ready',questions:[],queries:[],warnings:[],documents:[{id:'r-news',title:'A股上涨',publisher:'News',url:'https://news.example.com/report',text:'具体新闻。',publishedAt:'2026-11-27',retrievedAt:'2026-11-27T09:00:00Z',purpose:'event'}]};
  assert.deepEqual(shareEnSupportedTopicIds(daily,true),['story-0']);
- assert.equal(validShareEnHighlightIds(['story-0'],daily,true,'current-news-v1'),true);
- assert.equal(validShareEnHighlightIds(['story-0','story-1','story-2'],daily,true,'current-news-v1'),false);
+ assert.equal(validShareEnHighlightIds(['story-0'],daily,true,'current-news-v1'),false);
+ assert.equal(validShareEnHighlightIds(['story-0','story-1','story-2'],daily,true,'current-news-v1'),true);
  assert.equal(validShareEnHighlightIds(['story-0','story-1','story-2'],daily,true),true);
- const state={layout:'editorial' as const,reportingPolicy:'current-news-v1' as const,topics:Object.fromEntries(daily.topics.map(t=>[t.id,{title:'A source headline',hook:'A specific event',whatHappened:'A concrete current report.',whyItMatters:'A specific editorial take.',battle:null}])),highlightIds:['story-0'],posts:[],selectedPostId:'',top3:[]};
+ const state={layout:'editorial' as const,reportingPolicy:'current-news-v1' as const,topics:Object.fromEntries(daily.topics.map(t=>[t.id,{title:'A source headline',hook:'A specific event',whatHappened:'A concrete current report.',whyItMatters:'A specific editorial take.',battle:null}])),highlightIds:['story-0','story-1','story-2'],posts:[],selectedPostId:'',top3:[]};
  assert.ok(!shareEnRepairs(state,daily).some(repair=>repair.field==='highlightIds'));
 });
 test('daily exports, ALT and canvas include the original observation and current source even without classified attitudes',async()=>{

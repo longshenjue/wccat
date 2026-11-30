@@ -26,7 +26,7 @@ import {generateShareEn} from "./shareen";
 import {saveSharingFields} from "./shareen-persistence";
 import { inferSentiment, sentimentLabel } from "./sentiment";
 import { analyzeTopicWithDeepSeek, type TopicAnalysis } from "./topic-analysis";
-import { fetchArticleContexts } from "./fulltext";
+import { fetchArticleContexts, type ArticleContext } from "./fulltext";
 import {enrichDailyComments,reuseDailyComments} from './comments/daily';
 import { redactJobMessage } from "./log-redaction";
 import type { DailySnapshot, Sentiment, TopicGroup, TopicOccurrence } from "./types";
@@ -58,6 +58,8 @@ export type DailyReportTopic = {
   coverAttribution?:{pageUrl:string;publisher:string};
   coverSourceId?: string;
   aiAnalysis?: TopicAnalysis;
+  /** Reader-facing article text and citations, independent of private research diagnostics. */
+  sourceArticles?: ArticleContext[];
   research?:TopicResearch;photo?:TopicPhoto;readerComments?:TopicReaderComment[];assetWarnings?:string[];
   /** Distinct facts shown under one editorial storyline, not deduplicated away. */
   relatedDevelopments?: DailyReportTopic[];

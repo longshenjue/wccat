@@ -15,6 +15,17 @@ function content(){
 }
 const response=(value:unknown)=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(value)}}]});
 
+test('a generated factual limitation remains in the draft with an advisory warning',async()=>{
+ const previous=process.env.DEEPSEEK_API_KEY;process.env.DEEPSEEK_API_KEY='offline-prose';
+ try{
+  const draft=content(),logs:string[]=[];
+  draft.zh.summary='现有证据不足以支持对当事人的指控。';
+  const copy=await generateTopicShare(source(),{fetch:async()=>response(draft),log:(_level,message)=>logs.push(message)});
+  assert.equal(copy.zh.summary,draft.zh.summary);
+  assert.ok(logs.some(message=>message.includes('editorial_style')));
+ }finally{if(previous===undefined)delete process.env.DEEPSEEK_API_KEY;else process.env.DEEPSEEK_API_KEY=previous;}
+});
+
 test('missing API key rejects explicitly without fetching or mutating the saved source',async()=>{
  const previous=process.env.DEEPSEEK_API_KEY;delete process.env.DEEPSEEK_API_KEY;
  const value=source(),before=structuredClone(value);let calls=0;

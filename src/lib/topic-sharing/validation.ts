@@ -1,3 +1,4 @@
+import {hasNewsroomDiagnostics} from '../newsroom/prose';
 import {numericalFacts,type NumericalFacts} from '../translation-facts';
 import {eligibleColumns,usableTopicQuotes} from './recommendation';
 import type {EditorialColumn,LocalizedTopicShare,TopicShareCopy,TopicShareLanguage,TopicShareSource,TopicShareReviewWarning} from './types';
@@ -213,7 +214,7 @@ function assessTopicShareCopy(value:unknown,source:TopicShareSource):{copy:Topic
    if(post.pattern==='number_context'&&!allowedFacts.numbers.length&&!allowedFacts.ratios.length)copyIssues.push({path:`${language}.posts[${index}].pattern`,code:'pattern',message:'Number pattern requires source numerical evidence'});
   }
   for(const {path,body} of visibleTexts(localizedCopy,language)){
-   if(data.editorialPolicy&&/保存的(?:材料|报道|描述)|原材料(?:中|里)|本次(?:检索|查询)|(?:材料|原文)(?:中)?没有(?:说明|提供|提到)|登上.{0,12}热搜第|\b(?:saved (?:material|report|source)|the supplied material|source material does not|(?:our|this) (?:search|retrieval) (?:found|did not))\b/i.test(body))copyIssues.push({path,code:'editorial_style',message:'Public text contains internal evidence diagnostics or hot-list filler'});
+   if(data.editorialPolicy&&(hasNewsroomDiagnostics(body)||/保存的(?:材料|报道|描述)|原材料(?:中|里)|本次(?:检索|查询)|(?:材料|原文)(?:中)?没有(?:说明|提供|提到)|登上.{0,12}热搜第|\b(?:saved (?:material|report|source)|the supplied material|source material does not|(?:our|this) (?:search|retrieval) (?:found|did not))\b/i.test(body)))copyIssues.push({path,code:'editorial_style',message:'Public text contains internal evidence diagnostics or hot-list filler'});
    for(const match of body.matchAll(/https?:\/\/[^\s<>"“”]+/giu)){
     const url=match[0].replace(/[.,;!?，。；！？)）]+$/u,'');
     if(!allowedLinks.has(url))copyIssues.push({path,code:'link',message:'Unapproved source URL in generated copy'});

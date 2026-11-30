@@ -1,3 +1,4 @@
+import type {ArticleContext} from '@/lib/fulltext';
 import type {TopicAnalysis} from '@/lib/topic-analysis';
 import type {TopicReaderComment} from '@/lib/topic-sharing/types';
 import {topicReaderComments} from '@/lib/topic-sharing/readers';
@@ -6,8 +7,8 @@ import {analysisHasBattle} from '@/lib/analysis-state';
 import {CommentQuotes} from './comment-quotes';
 
 /** Reporting and observed comments remain useful when AI interpretation is unavailable. */
-export function AnalysisEvidence({analysis}:{analysis?:TopicAnalysis}) {
- const articles=analysis?.sourceArticles?.filter(article=>article.text.trim()&&/^https?:\/\//i.test(article.url)).slice(0,4)??[];
+export function AnalysisEvidence({analysis,articles:additionalArticles=[]}:{analysis?:TopicAnalysis;articles?:ArticleContext[]}) {
+ const articles=[...new Map([...(analysis?.sourceArticles??[]),...additionalArticles].filter(article=>article.text.trim()&&/^https?:\/\//i.test(article.url)).map(article=>[article.url,article])).values()].slice(0,4);
  if(!articles.length)return null;
  return <section className="insight-block source-article-evidence">
   <span className="card-label">报道原文摘录</span>

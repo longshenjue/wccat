@@ -19,12 +19,13 @@ test('explicit topic asset capture seeks a photo and real comments without requi
  assert.match(markup,/<img/);assert.match(markup,/先看政策落地和实际成交/);assert.match(markup,/新浪财经/);
 });
 
-test('required assets have explicit draft readiness instead of silently publishing a text-only cover',async()=>{
+test('missing optional assets remain visible while the saved copy can be exported',async()=>{
  const {topicShareReadiness}=await import('../src/lib/topic-sharing/readiness').catch(error=>assert.fail(`Topic readiness is not implemented: ${error.message}`));
  const copy=topicShareCopy(source);copy.editorialPolicy='news-commentary-v2';
- const readiness=topicShareReadiness({source,copy});assert.equal(readiness.ready,false);assert.ok(readiness.missing.includes('image'));assert.ok(readiness.missing.includes('comments'));
+ const readiness=topicShareReadiness({source,copy});assert.equal(readiness.ready,true);assert.ok(readiness.missing.includes('image'));assert.ok(readiness.missing.includes('comments'));assert.ok(readiness.missing.includes('news'));assert.ok(readiness.message);
  const {topicShareTextFiles}=await import('../src/lib/topic-sharing/export');
- assert.throws(()=>topicShareTextFiles({id:source.sourceKey,revision:'c'.repeat(64),source,copy}),/图片|评论/);
+ const files=topicShareTextFiles({id:source.sourceKey,revision:'c'.repeat(64),source,copy});
+ assert.equal(new TextDecoder().decode(files.find(file=>file.name==='post-en.txt')!.data),copy.en.posts[0].text+'\n');
  assert.ok(topicShareReadiness({source:{...source,research:undefined},copy}).missing.includes('news'));
 });
 

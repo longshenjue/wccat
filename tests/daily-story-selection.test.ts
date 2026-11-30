@@ -63,3 +63,21 @@ test('story planning uses one bounded request, validates model IDs and falls bac
   assert.ok(warnings.some(message=>/归组.*(?:失败|未完成)/u.test(message)));
  }finally{globalThis.fetch=oldFetch;if(oldKey===undefined)delete process.env.DEEPSEEK_API_KEY;else process.env.DEEPSEEK_API_KEY=oldKey;}
 });
+
+test('verified current reporting is explanatory evidence even when AI generated no analysis',async()=>{
+ const {dailyStoryEvidence,supportsDailyStoryHighlight}=await import('../src/lib/daily-story-selection');
+ const {shareEnEditorialSource}=await import('../src/lib/shareen-draft');
+ const {buildChineseDailyCards}=await import('../src/lib/daily-bilingual-cards');
+ const {savedShareEnFixture}=await import('./helpers/shareen-fixture');
+ const daily=report('2026-11-30'),topic=daily.topics[0];
+ topic.oneLine=topic.title;topic.whyItMatters='';delete topic.aiAnalysis;
+ const body='当地通报称，十二名居民已完成转移，安置工作正在进行。';
+ topic.research={policy:'news-research-v1',checkedAt:'2026-11-30T08:00:00Z',status:'ready',questions:[],queries:[],warnings:[],documents:[{id:'current',title:'当地通报',publisher:'报道媒体',url:'https://www.news.cn/article/evacuation',text:body,retrievedAt:'2026-11-30T08:00:00Z',purpose:'event'}]};
+ assert.equal(supportsDailyStoryHighlight(topic,true),true);
+ assert.ok(dailyStoryEvidence(topic)[0].texts.includes(body));
+ assert.match(shareEnEditorialSource(daily,topic.id).detail,/十二名居民/);
+ assert.ok(shareEnEditorialSource(daily,topic.id).links.some(link=>link.url===topic.research!.documents[0].url));
+ assert.match(buildChineseDailyCards(daily,await savedShareEnFixture(daily)).highlights[0].whatHappened,/十二名居民/);
+ topic.research.documents[0].purpose='background';
+ assert.equal(supportsDailyStoryHighlight(topic),false,'background alone must not substitute for this event');
+});

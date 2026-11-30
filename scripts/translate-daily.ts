@@ -7,7 +7,7 @@ async function main() {
     throw new Error('Usage: npm run daily:translate -- [YYYY-MM-DD]');
   }
   const result = await backfillDailyShareEnglish(args[0]);
-  console.log(`[WcCAT] English share ready for ${result.reportDate} (${result.status}); Chinese report unchanged.`);
+  console.log(`[WcCAT] English share ${result.status==='partial'?'partial (available; retry to complete)':'ready'} for ${result.reportDate} (${result.status}); Chinese report unchanged.`);
 }
 
 main().catch((error) => {
