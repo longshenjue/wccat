@@ -52,21 +52,33 @@ export function eventRelevance(text:string,title:string,anchors:string[]):boolea
  const pairs=new Set((subject.match(/[\p{Script=Han}]+/gu)??[]).flatMap(word=>Array.from({length:Math.max(0,word.length-1)},(_,i)=>word.slice(i,i+2))));
  return [...pairs].filter(pair=>!['如何','看待','原因','网友','中国','今天'].includes(pair)&&body.includes(pair)).length>=2;
 }
-export function extractResearchDocument(url:string,html:string,retrievedAt:string,purpose:'event'|'background'='event',options:{editionDate?:string;feedPublishedAt?:string}={}):ResearchDocument {
- const target=safeResearchUrl(url),parsed=scanResearchHtml(html),title=decode(parsed.metadata['og:title']??parsed.title??target.hostname).trim()||target.hostname;
- if(/access denied|verify you are human|just a moment|安全验证|验证码|未知错误|attention required/i.test(title))throw new Error('Research verification page');
- const text=decode(parsed.text).replace(/\s+/g,' ').trim().slice(0,6000);
- if(text.length<200||!/[\p{L}\p{N}]/u.test(text)||/^(?:verify you are human|access denied|please enable javascript|请完成安全验证)/i.test(text))throw new Error('No usable research article body');
+type PublicationOptions={editionDate?:string;feedPublishedAt?:string};
+function publicationTime(target:URL,parsed:ReturnType<typeof scanResearchHtml>,retrievedAt:string,options:PublicationOptions) {
  const dates=[parsed.metadata['article:published_time'],parsed.metadata['weibo:article:create_at'],parsed.metadata.pubdate,target.pathname.match(/\b(20\d{2})[-/](\d{2})[-/](\d{2})\b/)?.slice(1).join('-'),options.feedPublishedAt];
  const published=dates.find(value=>value&&Number.isFinite(Date.parse(value)));
  const edition=Date.parse((options.editionDate??retrievedAt.slice(0,10))+'T00:00:00+08:00'),publishedTime=published?Date.parse(published):NaN;
  const current=Number.isFinite(publishedTime)&&publishedTime>=edition-3*86400_000&&publishedTime<edition+26*3600_000&&publishedTime<=Date.parse(retrievedAt)+30*60_000;
+ return {published,current:current&&!/wikipedia\.org$/.test(target.hostname)};
+}
+export function currentResearchPage(url:string,html:string,retrievedAt:string,options:PublicationOptions={}) {
+ return publicationTime(safeResearchUrl(url),scanResearchHtml(html),retrievedAt,options).current;
+}
+export function extractResearchDocument(url:string,html:string,retrievedAt:string,purpose:'event'|'background'='event',options:PublicationOptions={}):ResearchDocument {
+ const target=safeResearchUrl(url),parsed=scanResearchHtml(html),title=decode(parsed.metadata['og:title']??parsed.title??target.hostname).trim()||target.hostname;
+ if(/access denied|verify you are human|just a moment|安全验证|验证码|未知错误|attention required/i.test(title))throw new Error('Research verification page');
+ const text=decode(parsed.text).replace(/\s+/g,' ').trim().slice(0,6000);
+ if(text.length<200||!/[\p{L}\p{N}]/u.test(text)||/^(?:verify you are human|access denied|please enable javascript|请完成安全验证)/i.test(text))throw new Error('No usable research article body');
+ const {published,current}=publicationTime(target,parsed,retrievedAt,options);
  const historical=purpose==='background'||/wikipedia\.org$/.test(target.hostname)||!current;
  return {id:'r-'+createHash('sha256').update(target.href).digest('hex').slice(0,10),url:target.href,title,publisher:decode(parsed.metadata['og:site_name']??target.hostname.replace(/^www\./,'')),text,retrievedAt,purpose:historical?'background':'event',...(published?{publishedAt:published}: {})};
 }
 export function researchImages(html:string,pageUrl:string,publisher:string):ResearchImage[]{
- const meta=scanResearchHtml(html).metadata;
- return [...new Set([meta['og:image'],meta['og:image:url'],meta['twitter:image']].filter(Boolean))].flatMap(raw=>{try{const url=safeResearchUrl(new URL(decode(raw),pageUrl).href);if(/logo|avatar|favicon|icon|qrcode/i.test(url.pathname))return [];return [{url:url.href,pageUrl,publisher}];}catch{return [];}}).slice(0,2);
+ const parsed=scanResearchHtml(html),meta=parsed.metadata,title=decode(meta['og:title']??parsed.title);
+ const useful=parsed.images.filter(image=>(!image.width||image.width>=320)&&(!image.height||image.height>=180));
+ const priority=Math.max(1,...useful.map(image=>image.priority));
+ const inline=useful.filter(image=>image.priority>=priority||image.alt&&eventSourceMatches(decode(image.alt),'',title,[],title)).map(image=>image.url);
+ const candidates=[meta['og:image'],meta['og:image:url'],meta['twitter:image'],...inline].filter(Boolean);
+ return [...new Set(candidates)].flatMap(raw=>{try{const url=safeResearchUrl(new URL(decode(raw),pageUrl).href);if(/logo|avatar|favicon|icon|qrcode|placeholder|loading|spinner/i.test(url.pathname))return [];return [{url:url.href,pageUrl,publisher}];}catch{return [];}}).slice(0,6);
 }
 export function primarySourceLinks(html:string,base:string,anchors:string[]=[]):string[]{
  const found=new Set<string>();

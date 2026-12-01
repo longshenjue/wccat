@@ -18,8 +18,10 @@ type Options={log?:Log;readImage?:(url:string)=>Promise<Buffer>;collect?:(links:
 /** Explicit generation only. Assets are frozen with the draft, never found during preview/export. */
 export async function prepareTopicShareAssets(source:TopicShareSource,options:Options={}):Promise<TopicShareSource>{
  const warnings:string[]=[],signal=AbortSignal.timeout(45000);let photo=source.photo;
- const candidates=[...(source.cover&&source.coverAttribution?[{url:source.cover,...source.coverAttribution}]:[]),...(source.research?.imageCandidates??[])];
- for(const image of candidates.slice(0,3)){
+ const seenImages=new Set<string>();
+ const candidates=[...(source.cover&&source.coverAttribution?[{url:source.cover,...source.coverAttribution}]:[]),...(source.research?.imageCandidates??[])].filter(image=>{if(seenImages.has(image.url))return false;seenImages.add(image.url);return true;});
+ options.log?.('info',photo?'复用已保存的新闻配图。':`新闻配图：${candidates.length} 个候选，最多尝试 6 张。`);
+ for(const image of candidates.slice(0,6)){
   if(photo||signal.aborted)break;
   try{
    const url=safeResearchUrl(image.url);if(/(?:^|\.)pollinations\.ai$/.test(url.hostname))continue;
@@ -31,7 +33,12 @@ export async function prepareTopicShareAssets(source:TopicShareSource,options:Op
    if(output.data.length>512_000)throw Error('prepared image limit');
    photo={id:createHash('sha256').update(output.data).digest('hex'),sourceUrl:url.href,pageUrl:image.pageUrl,publisher:image.publisher,width:output.info.width,height:output.info.height,dataBase64:output.data.toString('base64')};
    options.log?.('info',`已保存新闻配图：${image.publisher} · ${photo.width}×${photo.height}`);
-  }catch{warnings.push('一张原始新闻图片未能读取，已尝试下一来源。');}
+  }catch(error){
+   const message=error instanceof Error?error.message:'';
+   const reason=/HTTP \d{3}/.exec(message)?.[0]??(/timeout|abort/i.test(message)?'读取超时':/not a useful/.test(message)?'尺寸过小或动图':/limit/.test(message)?'超过图片大小上限':'网络或图片格式异常');
+   const warning=`新闻配图未读取：${image.publisher}（${reason}），继续尝试其他候选。`;
+   warnings.push(warning);options.log?.('warn',warning);
+  }
  }
  let readerComments:TopicReaderComment[]=source.readerComments??[],analysis=source.analysis,commentExamples=source.commentExamples??analysis?.commentExamples;
  const candidatesForComments=[...(source.research?.threadCandidates??[]),...source.links].slice(0,30);

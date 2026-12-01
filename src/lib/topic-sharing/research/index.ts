@@ -3,8 +3,9 @@ import {parseShareEnJson} from '../../shareen-json';
 import {withTopicShareResearch} from '../source';
 import type {TopicShareSource} from '../types';
 import {readPublicResearchText,safeResearchUrl} from './public-fetch';
-import {extractResearchDocument,primarySourceLinks,researchRelevance,researchImages,eventSourceMatches} from './discovery';
+import {extractResearchDocument,primarySourceLinks,researchRelevance,researchImages,eventSourceMatches,currentResearchPage} from './discovery';
 import {resolveCommentThread} from '../../comments/adapters';
+import {scanResearchHtml} from './html';
 import {searchResearchSources} from './search';
 import type {ResearchHit,ResearchPlan,ResearchQuery,ResearchRead,TopicResearch} from './types';
 
@@ -60,6 +61,7 @@ export async function researchTopicShare(source:TopicShareSource,options:Options
   }catch{pack.warnings.push(`查询未成功：${query.query}`);}
  }
  const seen=new Set<string>();let pages=0;
+ const addImages=(images:ReturnType<typeof researchImages>)=>{for(const image of images)if(!pack.imageCandidates!.some(old=>old.url===image.url))pack.imageCandidates!.push(image);};
  const priority=(url:string)=>/\.(?:gov|mil|int)\//i.test(url)?20:/\bwikipedia\.org\//i.test(url)?-10:/\b(?:msn|youtube|facebook|reddit)\.com\//i.test(url)?0:10;
  candidates.sort((a,b)=>priority(b.url)-priority(a.url));
  const hostAttempts=new Map<string,number>();
@@ -70,13 +72,19 @@ export async function researchTopicShare(source:TopicShareSource,options:Options
   const host=new URL(url).hostname,attempts=hostAttempts.get(host)??0;
   if(seen.has(url)||host==='mp.weixin.qq.com'||new URL(url).pathname==='/'||/\/(?:newsroom|search|environmental-topics|topics)\/?$/i.test(new URL(url).pathname)||attempts>=2)continue;seen.add(url);pages++;hostAttempts.set(host,attempts+1);
   try{
-   const response=await read(url),document=extractResearchDocument(response.url,response.text,checkedAt,candidate.purpose,{editionDate:source.date,feedPublishedAt:candidate.publishedAt});
+   const response=await read(url),page=scanResearchHtml(response.text);
+   // A short or unavailable article body does not invalidate a source photograph
+   // from a page whose own headline/description identifies this event.
+   if(candidate.purpose==='event'&&currentResearchPage(response.url,response.text,checkedAt,{editionDate:source.date,feedPublishedAt:candidate.publishedAt})&&eventSourceMatches(page.metadata['og:title']??page.title,page.metadata['og:description']??'',source.title,anchors,candidate.query)){
+    addImages(researchImages(response.text,response.url,page.metadata['og:site_name']??new URL(response.url).hostname));
+   }
+   const document=extractResearchDocument(response.url,response.text,checkedAt,candidate.purpose,{editionDate:source.date,feedPublishedAt:candidate.publishedAt});
    if(candidate.purpose==='event'&&!eventSourceMatches(document.title,document.text,source.title,anchors,candidate.query))throw new Error('Article is not about the research topic');
    const terms=candidate.anchors??anchors;
    if(candidate.purpose==='background'&&terms.length&&!researchRelevance(document.title+' '+document.text,terms))throw new Error('Article is not about the research topic');
    if(!pack.documents.some(old=>old.url===document.url))pack.documents.push(document);
    if(document.purpose==='event'){
-    pack.imageCandidates!.push(...researchImages(response.text,response.url,document.publisher));
+    addImages(researchImages(response.text,response.url,document.publisher));
     for(const sourceId of ['bilibili','zhihu','weibo','hupu','douban','tieba','thepaper','qq-news','sina-news','netease-news','ithome','huxiu','toutiao']){const thread=resolveCommentThread({sourceId,url:document.url});if(thread&&!pack.threadCandidates!.some(row=>row.url===thread.articleUrl))pack.threadCandidates!.push({sourceId:thread.sourceId,sourceName:thread.sourceName,title:document.title,url:thread.articleUrl});}
    }
    options.log?.('info',`已读取正文：${document.publisher} · ${document.title}`);
@@ -84,13 +92,14 @@ export async function researchTopicShare(source:TopicShareSource,options:Options
   }catch(error){
    const message=error instanceof Error?error.message:'';
    const reason=/HTTP \d{3}/.exec(message)?.[0]??(/body limit/.test(message)?'页面超过大小上限':/not about/.test(message)?'正文与主题不匹配':/request limit/.test(message)?'达到本次请求上限':/redirect limit/.test(message)?'跳转超过上限':/verification|usable research/.test(message)?'验证页或无可用正文':/timeout|abort/i.test(message)?'读取超时':'网络或格式异常');
-   pack.warnings.push(`未读取正文：${new URL(url).hostname}（${reason}）`);
+   const warning=`未读取正文：${new URL(url).hostname}（${reason}）`;
+   pack.warnings.push(warning);options.log?.('warn',warning);
   }
  }
  pack.documents.sort((a,b)=>Number(b.purpose==='event')-Number(a.purpose==='event')||(Date.parse(b.publishedAt??'')||0)-(Date.parse(a.publishedAt??'')||0));
  if(!pack.documents.some(doc=>doc.purpose==='event'))pack.warnings.push('未取得当前事件正文；历史背景不能替代当日报道，稿件需继续补齐事实。');
  pack.status=pack.documents.some(doc=>doc.purpose==='event')?(pack.warnings.length?'partial':'ready'):'unavailable';
  if(!pack.documents.length)pack.warnings.push('本次未取得可读取的补充正文；请人工补充或稍后重试。正文仍可生成，此提示仅在后台显示。');
- options.log?.(pack.documents.length?'info':'warn',`补充查询结束：保存 ${pack.documents.length} 篇正文，${pack.warnings.length} 条后台提示。`);
+ options.log?.(pack.documents.length?'info':'warn',`补充查询结束：保存 ${pack.documents.length} 篇正文，发现 ${pack.imageCandidates!.length} 个配图候选，${pack.warnings.length} 条后台提示。`);
  return withTopicShareResearch(source,pack);
 }

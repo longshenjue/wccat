@@ -50,3 +50,14 @@ test('legacy covers do not announce nonexistent comments through the new attitud
  const markup=renderToStaticMarkup(createElement(TopicSharePoster,{record:{id:source.sourceKey,revision:'c'.repeat(64),source:frozen,copy},language:'en'}));
  assert.doesNotMatch(markup,/individual comments below/);
 });
+
+test('duplicate or failed covers do not exhaust image attempts before a valid article photo',async()=>{
+ const {prepareTopicShareAssets}=await import('../src/lib/topic-sharing/assets');
+ const first=source.research!.imageCandidates![0],reads:string[]=[],logs:string[]=[];
+ const png=await sharp({create:{width:700,height:600,channels:3,background:'#385567'}}).png().toBuffer();
+ const fresh={...source,cover:first.url,coverAttribution:{pageUrl:first.pageUrl,publisher:first.publisher},research:{...source.research!,imageCandidates:[first,first,{...first,url:'https://n.sinaimg.cn/fail.jpg'},{...first,url:'https://n.sinaimg.cn/article-photo.jpg'}]}};
+ const result=await prepareTopicShareAssets(fresh,{readImage:async url=>{reads.push(url);if(!url.endsWith('/article-photo.jpg'))throw Error('Research HTTP 403');return png;},collect:async()=>({comments:[],runIds:[]}),log:(_level,message)=>logs.push(message)});
+ assert.equal(result.photo?.sourceUrl,'https://n.sinaimg.cn/article-photo.jpg');
+ assert.equal(reads.filter(url=>url===first.url).length,1);
+ assert.ok(logs.some(message=>message.includes('403')));
+});
