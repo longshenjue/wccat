@@ -88,6 +88,18 @@ function objects(value:unknown,result:Record<string,unknown>[]=[],depth=0):Recor
 }
 const titleKeys=['title','Title','word','name','subject','topic_name','widgetTitle','keyword','query'];
 const idKeys=['bvid','id','itemId','contId','tid','sentence_id','topic_id','aweme_id','note_id'];
+/** Feed row IDs are not necessarily platform object IDs. Only promote an ID
+ * corroborated by the normalized object URL; the full raw object is still kept. */
+function platformObjectId(item:RawHotItem,raw:Record<string,unknown>|undefined) {
+  if(!raw)return;
+  const url=new URL(safeEvidenceUrl(item.url));
+  let pathname=url.pathname;
+  try{pathname=decodeURIComponent(pathname);}catch{/* Keep the encoded path if upstream escaping is malformed. */}
+  const tokens=new Set(pathname.split(/[\/_.-]/u));
+  for(const key of idKeys){const value=url.searchParams.get(key);if(value)tokens.add(value);}
+  const id=idKeys.map(key=>raw[key]).find(value=>(typeof value==='string'||typeof value==='number')&&tokens.has(String(value)));
+  return id===undefined?undefined:String(id);
+}
 function originalItem(item:RawHotItem,candidates:Record<string,unknown>[]) {
   const url=safeEvidenceUrl(item.url),parsed=new URL(url);
   const direct=candidates.filter(record=>['url','link','topic_url','pcUrl'].some(key=>{
@@ -134,7 +146,7 @@ export async function captureSourceAttempt(source:SourceConfig,provider:string,a
   const candidates=requests.flatMap(request=>objects(request.payload));
   const evidenceItems:EvidenceItem[]=items.map(item=>{
     const raw=originalItem(item,candidates);
-    const platformId=raw?idKeys.map(key=>raw[key]).find(value=>typeof value==='string'||typeof value==='number'):undefined;
+    const platformId=platformObjectId(item,raw);
     return {url:item.url,title:item.title,description:item.description,rank:item.rank,heatValue:item.heatValue,heatText:item.heatText,
       platformId:platformId===undefined?undefined:String(platformId),kind:item.sourceId==='bilibili'?'video':'article',metrics:{...item.stats,...(raw?rawMetrics(raw):{})},
       payload:raw??{provenance:'normalized_only',item}};

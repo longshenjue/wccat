@@ -4,6 +4,8 @@ import {fetchSource} from '../src/lib/ingest';
 import {getSourceById} from '../src/lib/sources';
 import {withEvidenceCapture} from '../src/lib/evidence-capture';
 import type {EvidenceBatch} from '../src/lib/evidence-types';
+import Database from 'better-sqlite3';
+import {EvidenceStore} from '../src/lib/evidence-store';
 
 test('live acquisition records original fields and zero metrics without a second request',async t=>{
  const previous=globalThis.fetch;let requests=0;
@@ -46,4 +48,28 @@ test('topic discussion counts keep their meaning and large platform identifiers 
  assert.deepEqual(batches[0].items[0].metrics?.discussions,{value:123,scope:'topic',unit:'platform_count',path:'discuss_num'});
  assert.equal(batches[0].items[0].metrics?.replies,undefined);
  assert.ok(JSON.stringify(batches[0].response).includes('"90071992547409931234"'));
+});
+
+test('a reused feed row ID cannot merge unrelated articles across collection runs',async t=>{
+ const previous=globalThis.fetch,db=new Database(':memory:'),store=new EvidenceStore(db);
+ t.after(()=>{globalThis.fetch=previous;db.close();});
+ let title='第一条新闻';
+ globalThis.fetch=async()=>Response.json({data:{realtime:[{id:1,word:title}]}});
+ const source=getSourceById('weibo')!;
+ await withEvidenceCapture(batch=>{store.recordBatch(batch);},()=>fetchSource(source,{tianapi:null}));
+ title='另一条新闻';
+ await withEvidenceCapture(batch=>{store.recordBatch(batch);},()=>fetchSource(source,{tianapi:null}));
+ assert.equal(store.stats().tables.library_documents,2);
+ assert.deepEqual(db.prepare('select platform_id from library_documents').all(),[{platform_id:null},{platform_id:null}]);
+ const payloads=db.prepare('select item_payload_hash from document_observations').all() as {item_payload_hash:string}[];
+ assert.deepEqual(payloads.map(row=>store.readBlob(row.item_payload_hash)),[{id:1,word:'第一条新闻'},{id:1,word:'另一条新闻'}]);
+});
+
+test('the article ID evidenced by the URL wins over a generic response row ID',async t=>{
+ const previous=globalThis.fetch;
+ globalThis.fetch=async()=>Response.json({data:{hotNews:[{id:1,contId:'12345678',title:'具体新闻'}]}});
+ t.after(()=>{globalThis.fetch=previous;});
+ const batches:EvidenceBatch[]=[];
+ await withEvidenceCapture(batch=>{batches.push(batch);},()=>fetchSource(getSourceById('thepaper')!,{tianapi:null}));
+ assert.equal(batches[0].items[0].platformId,'12345678');
 });

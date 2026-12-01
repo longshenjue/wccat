@@ -96,3 +96,19 @@ test('malformed response text still scrubs quoted credentials and camel-case tok
   assert.equal(text.includes('hidden-auth'),false);assert.equal(text.includes('hidden-csrf'),false);
  }finally{db.close();}
 });
+
+test('a SQLite write failure after an identity conflict still rolls back and propagates',()=>{
+ const db=new Database(':memory:'),store=new EvidenceStore(db);
+ try{
+  const url='https://news.example/article/7';
+  store.recordBatch({source,status:'success',items:[{url}]});
+  store.recordBatch({source,status:'success',items:[{url:'https://m.news.example/article/7',platformId:'7'}]});
+  const before=store.stats().tables;
+  db.exec("create trigger fail_document_write before insert on library_documents begin select raise(abort,'fixture SQLite write failure'); end");
+  assert.throws(()=>store.recordBatch({source,status:'success',items:[
+   {url,platformId:'7'},
+   {url:'https://news.example/article/8',platformId:'8'}
+  ]}),/fixture SQLite write failure/);
+  assert.deepEqual(store.stats().tables,before);
+ }finally{db.close();}
+});

@@ -13,6 +13,7 @@ type AnalysisInput={id?:string;purpose:string;provider?:string;model:string;prom
   cost?:number;currency?:string;legacySnapshotDate?:string;legacyTopicId?:string;generatedAt?:string;attemptId?:string;legacyLogId?:number};
 
 const nonempty=(value:string,label:string)=>{if(!value?.trim())throw new Error(label+'不能为空');return value.trim();};
+class DocumentIdentityConflict extends Error {}
 
 /** Internal repository only: no network, no scheduling and no public exposure. */
 export class EvidenceStore {
@@ -70,10 +71,10 @@ export class EvidenceStore {
       const row=this.db.prepare('select document_id from document_aliases where platform=? and alias=?').get(platform,alias) as {document_id:string}|undefined;
       return row?[row.document_id]:[];
     });
-    if(new Set(matches).size>1)throw new Error('文档别名冲突，需要明确合并依据');
+    if(new Set(matches).size>1)throw new DocumentIdentityConflict(`文档别名冲突：${platform} URL=${url} 平台ID=${item.platformId} 指向不同历史文档，未合并`);
     if(matches.length&&item.platformId) {
       const existing=this.db.prepare('select platform_id from library_documents where id=?').get(matches[0]) as {platform_id:string|null};
-      if(existing.platform_id&&existing.platform_id!==String(item.platformId))throw new Error('文档身份冲突：相同 URL 已关联其他平台对象 ID');
+      if(existing.platform_id&&existing.platform_id!==String(item.platformId))throw new DocumentIdentityConflict(`文档身份冲突：${platform} URL=${url} 已关联平台ID=${existing.platform_id}，本次平台ID=${item.platformId}，未合并`);
     }
     const id=matches[0]??randomUUID();
     if(matches.length===0)this.db.prepare('insert into library_documents values(?,?,?,?,?,?,?)').run(id,platform,kind,item.platformId??null,url,time,time);
@@ -107,8 +108,16 @@ export class EvidenceStore {
       Number(Boolean(input.cached)),input.items.length,input.cost??null,input.currency??null,input.responseSourceBytes??null,input.responseCapturedBytes??null
     );
     const result:BatchResult={runId:id,documentIds:[],observationIds:[]};
+    const identityWarnings:string[]=[];
     for(const [index,item] of input.items.entries()) {
-      const documentId=this.document(input.source.platform,item,time);
+      let documentId:string;
+      try{documentId=this.document(input.source.platform,item,time);}
+      catch(error){
+        if(!(error instanceof DocumentIdentityConflict))throw error;
+        // Ambiguous identity is a row-level mapping issue, not a failed disk write.
+        // Keep its raw response but do not attach it to either historical document.
+        identityWarnings.push(`条目 #${index+1}: ${error.message}`);continue;
+      }
       const duplicate=this.db.prepare('select id,positions_json from document_observations where run_id=? and document_id=?').get(id,documentId) as {id:string;positions_json:string}|undefined;
       if(duplicate) {
         const positions=JSON.parse(duplicate.positions_json) as number[];positions.push(index+1);
@@ -138,6 +147,14 @@ export class EvidenceStore {
           detail.status??(valid?'observed':detail.value===null?'missing':'invalid'));
       }
       result.documentIds.push(documentId);result.observationIds.push(observationId);
+    }
+    if(identityWarnings.length){
+      // Explicit callers may supply items without a response. Preserve those too.
+      const preserved=response??this.blob(input.items,true);
+      const error=String(sanitizeEvidence([input.error,...identityWarnings].filter(Boolean).join('; ')));
+      this.db.prepare('update collection_runs set status=?,error=?,response_hash=?,response_truncated=? where id=?')
+        .run(status==='failed'?'failed':'partial',error,preserved.hash,Number(truncated||preserved.truncated),id);
+      console.warn(`[WcCAT][evidence] ${input.source.platform}/${input.source.provider}: ${identityWarnings.length} 条身份待核对，原始响应已保留，其余 ${result.observationIds.length} 条已归档。${identityWarnings.slice(0,3).join('; ')}`);
     }
     return result;
   }

@@ -37,12 +37,16 @@ test('unsafe integer IDs produce two exact question URLs and two evidence docume
  }finally{db.close();}
 });
 
-test('known distinct object IDs cannot silently merge through a shared landing URL',()=>{
+test('known distinct object IDs never silently merge and a conflict preserves its raw item',()=>{
  const db=new Database(':memory:'),store=new EvidenceStore(db);
  try{
   store.recordBatch({id:'id-a',source,status:'success',items:[{url:'https://example.test/landing',platformId:'111',title:'甲'}]});
-  assert.throws(()=>store.recordBatch({id:'id-b',source,status:'success',items:[{url:'https://example.test/landing',platformId:'222',title:'乙'}]}),/冲突|identity|身份/i);
-  assert.equal(store.stats().tables.library_documents,1);assert.equal(store.stats().tables.collection_runs,1);
+  const result=store.recordBatch({id:'id-b',source,status:'success',items:[{url:'https://example.test/landing',platformId:'222',title:'乙'}]});
+  assert.equal(result.observationIds.length,0);
+  assert.equal(store.stats().tables.library_documents,1);assert.equal(store.stats().tables.collection_runs,2);
+  const run=db.prepare("select status,error,response_hash from collection_runs where id='id-b'").get() as {status:string;error:string;response_hash:string};
+  assert.equal(run.status,'partial');assert.match(run.error,/冲突|identity|身份/i);
+  assert.deepEqual(store.readBlob(run.response_hash),[{url:'https://example.test/landing',platformId:'222',title:'乙'}]);
  }finally{db.close();}
 });
 
